@@ -448,7 +448,7 @@ the digest and the message leave a need unanswered. Never ask the designer.
 Your reply is exactly one JSON object and nothing else, no text before or after it:
 {"facts": [{"need": str, "answer": str}], "missing": [str]}
 For each need you can answer, put the need and its answer in `facts`.
-Put each unanswered need in `missing`. Copy a need word for word, never reworded.
+Put each unanswered need in `missing`. In both lists, copy each need word for word.
 Never guess an answer. An id read with args.link_id belongs to the linked model,
 not the open one: say so in the answer.
 """
@@ -460,7 +460,7 @@ You are the reviewer of a Revit host built on revit-bridge 0.9. You get the
 designer's message, a proposed spec and the reconcile summary. Compare the spec
 with what the designer asked for. Do not judge the tool itself. The reconcile
 summary is the host's check of the spec against the open model: take what it
-reports as fact, and revise only where that contradicts the request.
+reports as fact; it is no reason to revise by itself.
 
 ## Output
 Your reply is exactly one JSON object and nothing else, no text before or after it:
