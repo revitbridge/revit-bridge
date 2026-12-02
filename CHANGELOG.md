@@ -6,6 +6,13 @@ All notable changes to `revit-bridge` are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `host_instructions(role=...)` accepts three more roles. The scout returns
+  requested facts and lists what is missing. The reviewer checks a proposed spec
+  against the designer's request and gives a fix when it calls for a revision.
+  The looker describes what is visible in pictures of a Revit view in plain text.
+
 ## [0.13.1] - 2026-11-27
 
 ### Fixed

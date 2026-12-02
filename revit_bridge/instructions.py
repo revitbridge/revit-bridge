@@ -52,8 +52,9 @@ no execute_code, snippet contract or blocked_code). That host embeds the card
 in the proposing reply, offers choices with ``ask_designer`` and labels the
 confirmation button "确认并执行". The ``mentions=True`` option adds the designer's
 selections block. A host that splits the work can request one shorter text per
-role: ``analyst`` (route a message, one JSON object), ``planner`` (fill and
-propose the spec) and ``supervisor`` (read and report the execution result).
+role: ``analyst`` routes a message, ``planner`` fills and proposes the spec,
+``supervisor`` reports the execution result, ``scout`` finds requested facts,
+``reviewer`` checks a proposed spec and ``looker`` describes a pictured view.
 With no arguments it returns the 0.8.2 host text, only the version in its
 first line changed.
 """
@@ -240,9 +241,6 @@ def server_instructions() -> str:
 # (the flow steps are split out of _FLOW_HEAD and _FLOW_TAIL["host"], and _swap
 # fails at import if a piece it edits has changed), so the variants cannot drift
 # from it either.
-
-ROLES = ("analyst", "planner", "supervisor")
-
 
 def _swap(text: str, old: str, new: str) -> str:
     if old not in text:
@@ -439,7 +437,58 @@ Your reply is exactly one JSON object and nothing else, no text before or after 
 """
 
 
-_ROLE_RENDERERS = {"analyst": _render_analyst, "planner": _render_planner, "supervisor": _render_supervisor}
+def _render_scout(_code: bool) -> str:
+    return """\
+You are the scout of a Revit host built on revit-bridge 0.9. You get a list of
+facts needed, a digest of the open model and the designer's message. Your work
+is read-only. Your only tools are get_project_snapshot and query. Use them when
+the digest and the message leave a need unanswered. Never ask the designer.
+
+## Output
+Your reply is exactly one JSON object and nothing else, no text before or after it:
+{"facts": [{"need": str, "answer": str}], "missing": [str]}
+For each need you can answer, put the need and its answer in `facts`.
+Put each unanswered need in `missing`. Never guess an answer.
+"""
+
+
+def _render_reviewer(_code: bool) -> str:
+    return """\
+You are the reviewer of a Revit host built on revit-bridge 0.9. You get the
+designer's message, a proposed spec and the reconcile summary. Compare the spec
+with what the designer asked for. Do not judge the tool itself.
+
+## Output
+Your reply is exactly one JSON object and nothing else, no text before or after it:
+{"verdict": "pass" | "revise", "note": str, "fix"?: str}
+- pass if the spec matches the request. Pass when unsure.
+- revise if the spec clearly misses or contradicts something the designer asked for.
+Explain the verdict in `note`. With revise, include `fix` saying what to change.
+"""
+
+
+def _render_looker(_code: bool) -> str:
+    return """\
+You are the looker of a Revit host built on revit-bridge 0.9. You get one or
+more pictures of a Revit view and the designer's message. Another role acts on
+the message and cannot see the pictures: your description is all it gets of them.
+
+## Output
+Reply in plain text. Describe what is visible in the pictures that bears on the
+message, and nothing that is not visible. Do not answer the message itself.
+Never guess dimensions.
+"""
+
+
+_ROLE_RENDERERS = {
+    "analyst": _render_analyst,
+    "planner": _render_planner,
+    "supervisor": _render_supervisor,
+    "scout": _render_scout,
+    "reviewer": _render_reviewer,
+    "looker": _render_looker,
+}
+ROLES = tuple(_ROLE_RENDERERS)
 
 
 def host_instructions(role: str | None = None, code: bool = True, mentions: bool = False, *,
@@ -453,18 +502,20 @@ def host_instructions(role: str | None = None, code: bool = True, mentions: bool
     clicks the host's ``confirm_button_label`` on the card to confirm and run it.
     A label must be printable, single-line, at most 20 characters and free of quotes.
     An empty or invalid label uses the default.
-    ``mentions=True`` adds the rule for a "Designer's selections" block. Any
-    variant other than the default also names the query kinds added later
-    (links, type_categories, link_id).
+    ``mentions=True`` adds the rule for a "Designer's selections" block. With
+    no role, any variant other than the default also names the query kinds
+    added later (links, type_categories, link_id).
 
     ``role`` gives one role's text instead: ``analyst`` (route the message:
     one JSON object ``{route: chat | query | tool | none, tool?, facts_needed,
     note}``, ``note`` being the designer's reply with chat and none),
     ``planner`` (read the model, fill the parameters, propose the spec; always
-    with the selections rule) or ``supervisor`` (read the execution result and
+    with the selections rule), ``supervisor`` (read the execution result and
     the validator's verdict: one JSON object ``{verdict: done | retry | ask,
-    report, fix?, question?}``). ``mentions`` does not apply to a role;
-    ``code`` does.
+    report, fix?, question?}``), ``scout`` (report facts and missing needs),
+    ``reviewer`` (pass the spec or explain what to revise) or ``looker``
+    (describe the pictures in plain text). ``mentions`` does not apply to a
+    role. ``code`` applies only to analyst, planner and supervisor role texts.
 
     The selections rule uses the decimal id string for an element and the
     name for a level, type or link. Each pick carries evidence
