@@ -57,7 +57,8 @@ def test_reviewer_output_contract():
 def test_looker_output_contract():
     text = host_instructions(role="looker")
     assert "plain text" in text
-    assert "only what is visible" in text
+    assert "nothing that is not visible" in text
+    assert "Do not answer the message itself." in text
     assert "Never guess dimensions." in text
 
 
