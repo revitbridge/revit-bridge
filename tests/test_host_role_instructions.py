@@ -51,7 +51,8 @@ def test_reviewer_output_contract():
     assert '{"verdict": "pass" | "revise", "note": str, "fix"?: str}' in text
     assert "Do not judge the tool itself." in text
     assert "Pass when unsure." in text
-    assert "With revise, include `fix`" in text
+    assert "only with revise, and required then" in text
+    assert "in their language" in text
 
 
 def test_looker_output_contract():

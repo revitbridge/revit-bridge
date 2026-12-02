@@ -467,7 +467,7 @@ def _variants():
     for code in (True, False):
         for mentions in (False, True):
             yield {"code": code, "mentions": mentions}, host_instructions(code=code, mentions=mentions)
-        for role in ("analyst", "planner", "supervisor"):
+        for role in ("analyst", "planner", "supervisor", "scout", "reviewer", "looker"):
             yield {"role": role, "code": code}, host_instructions(role=role, code=code)
 
 

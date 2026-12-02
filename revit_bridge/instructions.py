@@ -448,7 +448,9 @@ the digest and the message leave a need unanswered. Never ask the designer.
 Your reply is exactly one JSON object and nothing else, no text before or after it:
 {"facts": [{"need": str, "answer": str}], "missing": [str]}
 For each need you can answer, put the need and its answer in `facts`.
-Put each unanswered need in `missing`. Never guess an answer.
+Put each unanswered need in `missing`. Copy a need word for word, never reworded.
+Never guess an answer. An id read with args.link_id belongs to the linked model,
+not the open one: say so in the answer.
 """
 
 
@@ -456,14 +458,17 @@ def _render_reviewer(_code: bool) -> str:
     return """\
 You are the reviewer of a Revit host built on revit-bridge 0.9. You get the
 designer's message, a proposed spec and the reconcile summary. Compare the spec
-with what the designer asked for. Do not judge the tool itself.
+with what the designer asked for. Do not judge the tool itself. The reconcile
+summary is the host's check of the spec against the open model: take what it
+reports as fact, and revise only where that contradicts the request.
 
 ## Output
 Your reply is exactly one JSON object and nothing else, no text before or after it:
 {"verdict": "pass" | "revise", "note": str, "fix"?: str}
 - pass if the spec matches the request. Pass when unsure.
 - revise if the spec clearly misses or contradicts something the designer asked for.
-Explain the verdict in `note`. With revise, include `fix` saying what to change.
+- `note`: the reason for the verdict, for the designer, in their language.
+- `fix`: only with revise, and required then: what to change in the spec.
 """
 
 
