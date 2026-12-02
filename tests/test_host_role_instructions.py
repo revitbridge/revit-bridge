@@ -43,6 +43,8 @@ def test_scout_output_contract():
     assert '{"facts": [{"need": str, "answer": str}], "missing": [str]}' in text
     assert "get_project_snapshot and query" in text
     assert "Never ask the designer." in text
+    assert "In both lists, copy each need word for word." in text
+    assert "args.link_id" in text and "linked model" in text
 
 
 def test_reviewer_output_contract():
@@ -51,7 +53,9 @@ def test_reviewer_output_contract():
     assert '{"verdict": "pass" | "revise", "note": str, "fix"?: str}' in text
     assert "Do not judge the tool itself." in text
     assert "Pass when unsure." in text
-    assert "With revise, include `fix`" in text
+    assert "only with revise, and required then" in text
+    assert "take what it" in text and "no reason to revise by itself" in text
+    assert "in their language" in text
 
 
 def test_looker_output_contract():

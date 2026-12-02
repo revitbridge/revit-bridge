@@ -12,6 +12,8 @@ All notable changes to `revit-bridge` are recorded here. The format follows
   requested facts and lists what is missing. The reviewer checks a proposed spec
   against the designer's request and gives a fix when it calls for a revision.
   The looker describes what is visible in pictures of a Revit view in plain text.
+  The scout copies each need word for word and marks ids read from a linked model.
+  The reviewer takes the reconcile summary as fact and writes its note for the designer.
 
 ## [0.13.1] - 2026-11-27
 
