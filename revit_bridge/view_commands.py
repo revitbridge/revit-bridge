@@ -16,7 +16,8 @@ def check_open_view_args(name, view_id) -> dict | None:
         return view_reply(error="invalid_args", hint="Give exactly one of name or view_id.")
     if name is not None and (not isinstance(name, str) or not name.strip()):
         return view_reply(error="invalid_args", hint="Give the name of an existing view.")
-    if view_id is not None and (isinstance(view_id, bool) or not isinstance(view_id, int) or view_id <= 0):
+    if view_id is not None and (isinstance(view_id, bool) or not isinstance(view_id, int)
+                                or not 0 < view_id <= 2**63 - 1):
         return view_reply(error="invalid_args", hint="Give a positive integer view_id.")
     return None
 
