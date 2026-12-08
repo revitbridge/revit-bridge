@@ -6,6 +6,14 @@ All notable changes to `revit-bridge` are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-08
+
+### Added
+
+- Hosts and MCP clients can open a specific Revit view when several views share
+  a name. Pass its positive integer `view_id` to `open_view` with an add-in that
+  reports `features.activate_view_by_id` (0.7.0). Existing name calls work as before.
+
 ## [0.14.0] - 2026-12-02
 
 ### Added
@@ -1686,7 +1694,8 @@ First release of the standalone package, extracted from the former
 - RAG tools `search_revit_api`, `get_code_examples`, `generate_code` and every
   model / vector-store dependency. Hosts bring their own model.
 
-[Unreleased]: https://github.com/revitbridge/revit-bridge/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/revitbridge/revit-bridge/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/revitbridge/revit-bridge/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/revitbridge/revit-bridge/compare/v0.13.1...v0.14.0
 [0.13.1]: https://github.com/revitbridge/revit-bridge/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/revitbridge/revit-bridge/compare/v0.12.0...v0.13.0

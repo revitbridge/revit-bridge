@@ -35,7 +35,7 @@ Tools:
     - test_addin_command : run a built add-in DLL's command in Revit, then restore (no gate)
     - zoom_view         : zoom the active view to an element or to fit (no gate)
     - capture_view      : save a picture of the active view (no gate)
-    - open_view         : activate a named view
+    - open_view         : activate a view by name or id
     - capture_view_image: export a bounded in-memory PNG
 
 The server never calls a model: the host does. Connection settings come from
@@ -54,11 +54,11 @@ from collections.abc import Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 from mcp.server.mcpserver import Image, MCPServer
 from mcp.types import ToolAnnotations
-from pydantic import ValidationError
+from pydantic import PlainValidator, SkipValidation, ValidationError
 
 from revit_bridge import __version__, list_host_functions
 from revit_bridge import addin_test, checking, cli_output, dry_run, guidance_cli, skills_cli, view_commands
@@ -724,14 +724,23 @@ async def capture_view(element_id: int | None = None, margin_mm: float = 1500) -
                                                 host=runtime.host, scope=runtime.scope))
 
 
-async def open_view(name: str) -> str:
-    """View only. Activate an existing Revit view by name."""
+# MCP pre-parses JSON-looking strings except on str fields. Preserve the raw selectors
+# for check_open_view_args, including the string "null", and advertise an integer id.
+_ViewIdInput = Annotated[str, PlainValidator(lambda value: value, json_schema_input_type=int | None)]
+
+
+async def open_view(name: SkipValidation[str] = None, view_id: _ViewIdInput = None) -> str:
+    """View only. Activate an existing Revit view. Give exactly one of name (unique view name)
+    or view_id (positive integer, requires the add-in feature activate_view_by_id)."""
+    refused = view_commands.check_open_view_args(name, view_id)
+    if refused is not None:
+        return _dumps(refused)
     client, refused = await _pooled_or_refusal(addin_test.view_reply)
     if refused is not None:
         return _dumps(refused)
     runtime = _runtime()
-    return _dumps(await view_commands.open_view(client, name, ledger=runtime.ledger, host=runtime.host,
-                                                scope=runtime.scope))
+    return _dumps(await view_commands.open_view(client, name, view_id=view_id, ledger=runtime.ledger,
+                                                host=runtime.host, scope=runtime.scope))
 
 
 async def capture_view_image(width: int = 1600, view_id: int | None = None):

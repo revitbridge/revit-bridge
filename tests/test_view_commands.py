@@ -7,27 +7,34 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from revit_bridge import mcp_server
+from revit_bridge import mcp_server, view_commands
+from revit_bridge.revit.capabilities import Capabilities
 from revit_bridge.revit.client import RevitResponse
 
 
 ACTIVATE = "activate_view_in_revit"
 EXPORT = "export_view_image_in_revit"
+DISCOVER = "get_bridge_capabilities"
+ID_FEATURE = {"activate_view_by_id": True}
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8"
                        "/x8AAwMCAO+a/VEAAAAASUVORK5CYII=")
 ENCODED = base64.b64encode(PNG).decode()
 
 
 class Device:
-    def __init__(self, response, methods=(ACTIVATE, EXPORT)):
+    def __init__(self, response, methods=(ACTIVATE, EXPORT), features=None):
         self.calls = []
         self.methods = methods
         self.response = response
+        info = {"methods": list(methods)}
+        if features is not None:
+            info["features"] = features
+        self.discovery = RevitResponse(success=True, result=info)
 
     async def send_command(self, method, params):
         self.calls.append((method, params))
-        if method == "get_bridge_capabilities":
-            return RevitResponse(success=True, result={"methods": list(self.methods)})
+        if method == DISCOVER:
+            return self.discovery
         assert method in self.methods
         return self.response
 
@@ -61,13 +68,15 @@ def test_host_descriptors_extend_mcp_listing_on_request():
         ("open_view", "ui_only", ACTIVATE), ("capture_view_image", "read_only", EXPORT)]
     assert open_tool["description"].startswith("View only.") and capture["description"].startswith("Read only.")
     assert all(tool["kind"] == "host_function" and "\n" not in tool["description"] for tool in descriptors)
-    assert open_tool["parameters"] == [dict(name="name", type="string", required=True)]
+    assert "exactly one" in open_tool["description"]
+    assert open_tool["parameters"] == [dict(name="name", type="string", required=False, default=None),
+                                       dict(name="view_id", type="integer", required=False, default=None)]
     assert capture["parameters"] == [dict(name="width", type="integer", required=False, default=1600),
                                      dict(name="view_id", type="integer", required=False, default=None)]
 
 
 def test_web_host_can_call_descriptor_names_directly():
-    from revit_bridge import list_host_functions, view_commands
+    from revit_bridge import list_host_functions
 
     results = [dict(view_id=2, view_name="L1", view_type="FloorPlan"),
                dict(png_base64=ENCODED, width=1, height=1, view_name="L1")]
@@ -80,13 +89,85 @@ def test_web_host_can_call_descriptor_names_directly():
         assert device.calls[-1][0] == descriptor["required_addin_command"]
 
 
-def test_open_view_calls_native_command_and_records_ui_only(monkeypatch):
-    view = dict(view_id=518, view_name="L1", view_type="FloorPlan")
-    device = Device(RevitResponse(success=True, result=view))
-    result = invoke(monkeypatch, device, "open_view", {"name": "L1"})
+@pytest.mark.parametrize("params,features", [({"name": " L1 "}, None), ({"name": "null"}, None),
+                                             ({"view_id": 518}, ID_FEATURE)])
+def test_open_view_sends_and_records_exactly_the_requested_selector(monkeypatch, params, features):
+    view = dict(view_id=518, view_name=params.get("name", "L1"), view_type="FloorPlan")
+    device = Device(RevitResponse(success=True, result=view), features=features)
+    result = invoke(monkeypatch, device, "open_view", params)
     assert {k: result[k] for k in view} == view and result["error"] is None
-    assert device.calls == [("get_bridge_capabilities", {}), (ACTIVATE, {"name": "L1"})]
-    assert mcp_server._ledger.get(result["evidence_id"])["confirmed_by"] == "host:ui-only"
+    assert device.calls == [(DISCOVER, {}), (ACTIVATE, params)]
+    record = mcp_server._ledger.get(result["evidence_id"])
+    assert record["action"] == record["tool"] == "open_view"
+    assert record["confirmed_by"] == "host:ui-only" and record["params"] == params
+    assert record["result_summary"] == {} and record["success"] is True
+
+
+def test_positional_name_and_keyword_id_share_cached_discovery():
+    view = dict(view_id=32, view_name="L1", view_type="FloorPlan")
+    device = Device(RevitResponse(success=True, result=view), features=ID_FEATURE)
+    ledger = mcp_server._ledger
+    assert asyncio.run(view_commands.open_view(device, "L1", ledger=ledger))["error"] is None
+    assert asyncio.run(view_commands.open_view(device, view_id=32, ledger=ledger))["error"] is None
+    assert device.calls == [(DISCOVER, {}), (ACTIVATE, {"name": "L1"}), (ACTIVATE, {"view_id": 32})]
+
+
+@pytest.mark.parametrize("params", [
+    {}, {"name": "L1", "view_id": 32}, {"view_id": 0}, {"view_id": -1},
+    {"view_id": True}, {"view_id": "32"}, {"view_id": 1.5}, {"name": "L1", "view_id": "null"},
+], ids=["neither", "both", "zero", "negative", "bool", "numeric_string", "float", "name_and_null_string"])
+def test_invalid_selectors_are_rejected_locally_by_host_and_mcp(monkeypatch, params):
+    device = Device(None)
+    result = asyncio.run(view_commands.open_view(device, **params, ledger=mcp_server._ledger))
+    assert result["error"] == "invalid_args" and result["hint"]
+    assert device.calls == []
+
+    pool = AsyncMock(side_effect=ConnectionError("offline"))
+    monkeypatch.setattr(mcp_server.RevitClientPool, "get_client", pool)
+    reply = asyncio.run(mcp_server.mcp.call_tool("open_view", params))
+    assert not reply.is_error and json.loads(reply.content[0].text) == result
+    pool.assert_not_awaited()
+
+
+@pytest.mark.parametrize("state,features,expected", [
+    ("supported", ID_FEATURE, True), ("unknown", ID_FEATURE, False), ("unsupported", ID_FEATURE, False),
+    ("supported", {}, False), ("supported", {"activate_view_by_id": 1}, False),
+])
+def test_view_id_capability_requires_supported_state_and_literal_true(state, features, expected):
+    caps = Capabilities(state, info={"features": features})
+    assert caps.can_activate_view_by_id is expected
+    assert caps.as_dict()["features"] == features
+
+
+@pytest.mark.parametrize("features", [None, {"activate_view_by_id": False}, {"activate_view_by_id": "true"}])
+def test_listed_method_without_view_id_flag_refuses_before_activation(monkeypatch, features):
+    device = Device(None, features=features)
+    result = invoke(monkeypatch, device, "open_view", {"view_id": 32})
+    assert result["error"] == "no_view_id"
+    assert result["hint"] == "This add-in opens views by name only; update the add-in or give a unique view name"
+    assert device.calls == [(DISCOVER, {})]
+
+
+@pytest.mark.parametrize("discovery,kind", [
+    (RevitResponse(success=False, error="Unauthorized", error_code=-32000), "auth"),
+    (RevitResponse(success=True, result=[]), "bad_reply"),
+])
+def test_unreadable_capabilities_keep_their_error_kind(monkeypatch, discovery, kind):
+    device = Device(None)
+    device.discovery = discovery
+    result = invoke(monkeypatch, device, "open_view", {"view_id": 32})
+    assert result["error"].startswith(f"{kind}: ")
+    assert device.calls == [(DISCOVER, {})]
+
+
+def test_open_view_preserves_native_id_failure_and_records_attempt(monkeypatch):
+    message = "View id 32 was not found or cannot be opened. Choose an openable view."
+    device = Device(RevitResponse(success=False, error=message), features=ID_FEATURE)
+    result = invoke(monkeypatch, device, "open_view", {"view_id": 32})
+    assert result["error"] == message
+    assert device.calls == [(DISCOVER, {}), (ACTIVATE, {"view_id": 32})]
+    record = mcp_server._ledger.get(result["evidence_id"])
+    assert record["success"] is False and record["error"] == message and record["params"] == {"view_id": 32}
 
 
 def test_open_view_preserves_ambiguous_name_candidates(monkeypatch):

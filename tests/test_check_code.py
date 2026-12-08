@@ -667,6 +667,9 @@ def test_tool_names_and_the_check_code_schema():
         "capture_view", "open_view", "capture_view_image", "list_workflows", "get_workflow",
     }
     assert tools["open_view"].description.startswith("View only.")
+    assert "exactly one" in tools["open_view"].description
+    open_schema = tools["open_view"].input_schema
+    assert set(open_schema["properties"]) == {"name", "view_id"} and not open_schema.get("required")
     assert tools["open_view"].meta == {"ui_only": True}
     assert tools["capture_view_image"].meta == {"read_only": True}
     assert tools["capture_view_image"].annotations.read_only_hint is True
