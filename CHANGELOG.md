@@ -10,6 +10,8 @@ All notable changes to `revit-bridge` are recorded here. The format follows
 
 ### Added
 
+- `list_elements` returns the element's own `Name` in each row, so materials
+  and other named elements can be identified in one call.
 - Hosts and MCP clients can open a specific Revit view when several views share
   a name. Pass its positive integer `view_id` to `open_view` with an add-in that
   reports `features.activate_view_by_id` (0.7.0). Existing name calls work as before.

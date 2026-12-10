@@ -81,7 +81,8 @@ def test_every_builtin_pack_is_valid_v1_with_a_validator():
     for path in files:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
         assert validate_pack(data) == [], path.name
-        assert data["schema_version"] == 1 and data["version"] == "1.0.0", path.name
+        assert data["schema_version"] == 1, path.name
+        assert data["version"] == ("1.1.0" if path.stem == "list_elements" else "1.0.0"), path.name
         if path.stem in WITHOUT_VALIDATOR:
             assert data["validator"] is None, path.name
         else:

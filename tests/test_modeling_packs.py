@@ -61,6 +61,16 @@ def test_list_elements_limits_attempted_rows_even_when_every_read_fails(tmp_path
     assert "document.GetElement" not in code[lookahead:]
 
 
+def test_list_elements_reads_the_elements_own_name_in_each_row(tmp_path):
+    store = ToolStore(user_dir=tmp_path / "user")
+    code, errors = store.render("list_elements", {"category": "OST_Materials"})
+    assert not errors and code
+    row_try = code.index("try", code.index("ElementId id = ids.Current;"))
+    row_catch = code.index("catch (Exception ex)", row_try)
+    row = re.search(r"items\.Add\(new\s*\{([^{}]*)\}\);", code[row_try:row_catch])
+    assert row and re.search(r"\bName\s*=\s*e\.Name\s*(?:,|$)", row[1]), "row without Name"
+
+
 @pytest.mark.parametrize("name", MODELING)
 def test_every_modeling_fixture_renders_and_passes_review(name, tmp_path):
     store = ToolStore(user_dir=tmp_path / "user")

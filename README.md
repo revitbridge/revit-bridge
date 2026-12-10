@@ -191,7 +191,9 @@ describes the starter generator; it does not install or launch the add-in.
      `missing_params(tool, known)` — the questions still open, with the real
      options, who can answer each (`kind`) and the steps it holds up
      (`blocks`); `get_tool_choices(name)` — levels, types or elements for a pack's
-     dynamic parameters.
+     dynamic parameters. The `list_elements` pack returns `Id`, `Type`, `Family`,
+     `Level`, and `Name` for each listed instance. For `OST_Materials`, `Name`
+     gives the material name directly.
    - `reconcile(spec, snapshot)` — a draft TaskSpec against the model: values
      that do not exist, missing parameters, readings to confirm (units, "on
      F2"), a stale snapshot.

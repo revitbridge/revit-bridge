@@ -221,7 +221,9 @@ def test_v0_packs_are_normalised_on_load(tmp_path):
     assert beam.execution_count == 0 and beam.failure_count == 0 and beam.last_used == ""
 
     # the built-ins are v1 files now
-    assert all(t.schema_version == 1 and t.version == "1.0.0" for t in ToolStore().list_tools())
+    for tool in ToolStore().list_tools():
+        assert tool.schema_version == 1
+        assert tool.version == ("1.1.0" if tool.name == "list_elements" else "1.0.0")
 
 
 def test_normalize_pack_covers_the_v0_vocabulary():
@@ -560,6 +562,9 @@ def test_every_built_in_fixture_matches_0_11_1_bytes(tmp_path):
             for values in (params, host):
                 code, errors = store.render(tool.name, values)
                 assert errors == [], (key, errors)
+                if tool.name == "list_elements":
+                    # Pack 1.1.0 appended Name. Compare the rest of the render to the release.
+                    code = code.replace(", Name = e.Name", "", 1)
                 assert hashlib.sha256(code.encode("utf-8")).hexdigest() == golden[key], key
     assert seen == golden.keys() and len(seen) == 101
 
