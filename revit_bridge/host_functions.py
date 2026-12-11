@@ -10,8 +10,11 @@ def list_host_functions() -> list[dict]:
         {
             "kind": "host_function",
             "name": "open_view",
-            "description": "View only. Activate an existing Revit view by name.",
-            "parameters": [{"name": "name", "type": "string", "required": True}],
+            "description": "View only. Open a Revit view. Give exactly one of name (unique) or view_id (positive integer).",
+            "parameters": [
+                {"name": "name", "type": "string", "required": False, "default": None},
+                {"name": "view_id", "type": "integer", "required": False, "default": None},
+            ],
             "class": "ui_only",
             "required_addin_command": ACTIVATE_VIEW,
         },

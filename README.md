@@ -181,12 +181,19 @@ describes the starter generator; it does not install or launch the add-in.
      family types, selection, …); `query(kind, args)` answers single read-only
      questions (`levels`, `grids`, `family_types`, `elements`, `selection`,
      `view_elements`, `units`, `counts`). Neither needs confirmation.
+   - `open_view` activates an existing view. Give exactly one of `name` or
+     `view_id`. If a floor plan and a ceiling plan share a name, pass the
+     positive integer id of the one you want, for example `open_view(view_id=32)`.
+     Opening by id requires an add-in that reports `features.activate_view_by_id`
+     (introduced in 0.7.0). With an older add-in, use a unique view name.
    - `list_tools` — the capability packs (40 built-ins such as
      `create_wall`, `create_level`, `move_elements`, `query_levels`, plus your own);
      `missing_params(tool, known)` — the questions still open, with the real
      options, who can answer each (`kind`) and the steps it holds up
      (`blocks`); `get_tool_choices(name)` — levels, types or elements for a pack's
-     dynamic parameters.
+     dynamic parameters. The `list_elements` pack returns `Id`, `Type`, `Family`,
+     `Level`, and `Name` for each listed instance. For `OST_Materials`, `Name`
+     gives the material name directly.
    - `reconcile(spec, snapshot)` — a draft TaskSpec against the model: values
      that do not exist, missing parameters, readings to confirm (units, "on
      F2"), a stale snapshot.

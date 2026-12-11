@@ -57,6 +57,11 @@ async def send_listed_command(client, method: str, params: dict, *, timeout: flo
         raise RuntimeError(f"Cannot read add-in capabilities ({caps.error_kind}): {caps.reason}")
     if not caps.has_method(method):
         raise MethodUnavailable(method)
+    return await send_native_command(client, method, params, timeout=timeout)
+
+
+async def send_native_command(client, method: str, params: dict, *, timeout: float | None = None):
+    """Send a command after its method or feature has been discovered."""
     kwargs = {}
     if timeout is not None:
         try:
@@ -190,6 +195,11 @@ class Capabilities:
         (``test_addin_command_in_revit``, ``zoom_view_in_revit``, ``capture_view_in_revit``):
         ``features.addin_test`` only."""
         return self.supported and self.features.get("addin_test") is True
+
+    @property
+    def can_activate_view_by_id(self) -> bool:
+        """The add-in accepts view_id in activate_view_in_revit."""
+        return self.supported and self.features.get("activate_view_by_id") is True
 
     def as_dict(self) -> dict:
         """The JSON shape the tools and ``revit-bridge check`` print."""

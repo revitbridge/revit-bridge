@@ -1,4 +1,4 @@
-"""Byte snapshots taken on 5ad24d9, the parent of the K7 change."""
+"""Byte snapshots from 5ad24d9, updated for the open_view descriptors in 0.15.0."""
 import json
 import os
 import subprocess
@@ -66,12 +66,12 @@ def stdio_output(cwd, data_dir):
                 process.kill()
 
 
-def test_existing_stdio_descriptors_match_parent(isolated_data_dir):
-    assert digest(stdio_output(None, isolated_data_dir)) == "eeb5ec78c292f4c054f34ddd98d40eea5e5f2cb2c9bd0b1f98b5a429225cfedd"
+def test_existing_stdio_descriptors_match_snapshot(isolated_data_dir):
+    assert digest(stdio_output(None, isolated_data_dir)) == "6608b3ff84c75bd6342721d2688f15b6134789b7a7357ebb9f3ca65f56e3a44e"
 
 
-def test_list_tools_reply_matches_parent(tmp_path, monkeypatch):
+def test_list_tools_reply_matches_snapshot(tmp_path, monkeypatch):
     store = ToolStore(tmp_path / "user", tmp_path / "builtin")
     store.solidify("sample", "return 1;", "Example pack")
     monkeypatch.setattr(server, "_tool_store", store)
-    assert digest([server.list_tools(), server.list_tools(True)]) == "bcd6db305d28129e836f6b60fa4b243a9933cfb1a8a7f9a317cd4b39c707b40f"
+    assert digest([server.list_tools(), server.list_tools(True)]) == "16e28217fd9ab87122ce2a10b6d172010542fc06f4d19d545d739a2e0076373a"
