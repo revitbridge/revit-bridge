@@ -319,6 +319,22 @@ def _dump_pack(data: dict) -> str:
     return yaml.dump(_v1_view(data), Dumper=_PackDumper, allow_unicode=True, sort_keys=False)
 
 
+def _load_pack_yaml(text: str, *, shipped: bool = False) -> object:
+    """Parse one pack file. A file from the built-in directory goes through libyaml when it is
+    there: about ten times faster, and equal on every shipped pack (tests/test_yaml_loader.py).
+    A file from the user directory always goes through SafeLoader, because libyaml accepts
+    some text SafeLoader refuses (a tab inside a key, for one) and a hand-edited pack must
+    read the same on every machine."""
+    loader = getattr(yaml, "CSafeLoader", None) if shipped else None
+    if loader is not None:
+        try:
+            return yaml.load(text, Loader=loader)
+        except yaml.YAMLError:
+            # Parse again with SafeLoader: its result or its error text is the one reported.
+            pass
+    return yaml.safe_load(text)
+
+
 def _safe_stem(name: str) -> str:
     return re.sub(r"[^\w\-]", "_", name)
 
@@ -422,13 +438,13 @@ class ToolStore:
         )
 
     def _read_pack(self, path: Path) -> dict | None:
-        return self._read_pack_why(path)[0]
+        return self._read_pack_why(path, shipped=path.parent == self.builtin_dir)[0]
 
     @staticmethod
-    def _read_pack_why(path: Path) -> tuple[dict | None, str | None]:
+    def _read_pack_why(path: Path, *, shipped: bool = False) -> tuple[dict | None, str | None]:
         """``(pack data, None)``, or ``(None, why)`` for a file that cannot be read as a pack."""
         try:
-            data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+            data = _load_pack_yaml(path.read_text(encoding="utf-8"), shipped=shipped) or {}
             if not isinstance(data, dict):
                 return None, "not a mapping"
             return normalize_pack(data, fallback_name=path.stem), None

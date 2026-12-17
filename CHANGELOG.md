@@ -6,6 +6,8 @@ All notable changes to `revit-bridge` are recorded here. The format follows
 
 ## [Unreleased]
 
+- Built-in capability packs are parsed with libyaml when it is available, about ten times faster. User packs are parsed as before.
+
 ## [0.15.0] - 2026-12-08
 
 ### Added
