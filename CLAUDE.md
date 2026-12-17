@@ -73,6 +73,18 @@ uvx --from . revit-bridge check   # read the open document's title through the a
   publishes it. Validate with `claude plugin validate .` and `claude plugin validate ./plugin --strict`;
   try locally with `claude --plugin-dir ./plugin`.
 
+## Rules for tests
+
+- Never write a test path, a temporary folder or a tool folder into the PATH that the machine
+  keeps: not the user or system PATH in the registry, not `setx`, not a shell profile.
+  A test that needs a different PATH sets it for its own process with `monkeypatch.setenv`.
+- Do not start a tool that adds itself to the saved PATH on first run. A test that sets
+  `DOTNET_CLI_HOME` also sets `DOTNET_ADD_GLOBAL_TOOLS_TO_PATH=0` and
+  `DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1`; `tests/csharp_simulation.py` is the one place that
+  starts `dotnet`, so run it through that helper.
+- `tests/conftest.py` compares the user's saved PATH before and after the run and fails the run
+  if an entry was added. Do not remove or weaken that check.
+
 ## Hard constraints
 
 - No LLM SDK (openai, anthropic, google-genai, cohere, ...), no chromadb, no FastAPI.

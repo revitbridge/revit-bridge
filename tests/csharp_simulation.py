@@ -17,7 +17,10 @@ def run_csharp_project(tmp_path, fixture_dir, *, roslyn=False):
     """Build and run a local test harness, using only assemblies shipped with the SDK."""
     dotnet = shutil.which("dotnet")
     env = {**os.environ, "DOTNET_CLI_HOME": str(tmp_path / "dotnet-home"), "DOTNET_NOLOGO": "true",
-           "DOTNET_CLI_TELEMETRY_OPTOUT": "1", "DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE": "true"}
+           "DOTNET_CLI_TELEMETRY_OPTOUT": "1", "DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE": "true",
+           # A new DOTNET_CLI_HOME counts as a first run, which appends <home>/.dotnet/tools to the
+           # user's saved PATH on Windows. Both switches keep the run out of it.
+           "DOTNET_ADD_GLOBAL_TOOLS_TO_PATH": "0", "DOTNET_SKIP_FIRST_TIME_EXPERIENCE": "1"}
 
     def run(*args):
         proc = subprocess.run([dotnet, *args], cwd=tmp_path, env=env, stdout=subprocess.PIPE,

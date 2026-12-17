@@ -7,9 +7,37 @@ personal, company or project guidance layer of the developer's leaks in.
 """
 from __future__ import annotations
 
+import os
 import sys
 
 import pytest
+
+
+def _saved_user_path():
+    """The user's PATH as Windows keeps it for new processes; None where there is no such store."""
+    if sys.platform != "win32":
+        return None
+    import winreg
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as key:
+            return winreg.QueryValueEx(key, "Path")[0]
+    except OSError:
+        return ""
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _saved_path_untouched():
+    """No test may add an entry to the PATH the machine keeps after the run. A test changes PATH
+    only for its own process, with ``monkeypatch.setenv``."""
+    before = _saved_user_path()
+    yield
+    after = _saved_user_path()
+    if before is None or after == before:
+        return
+    added = [p for p in after.split(os.pathsep) if p and p not in before.split(os.pathsep)]
+    if added:
+        pytest.fail(f"the test run added to the user's saved PATH: {added}", pytrace=False)
 
 
 @pytest.fixture(autouse=True)
