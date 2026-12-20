@@ -23,7 +23,7 @@ static class Program
         {
             Parameter.Text("\u5185\u90e8", BuiltInParameter.NO_ENGLISH_LABEL),
             Parameter.Text("\u672a\u77e5", (BuiltInParameter)(-9999999)),
-            new Parameter { Definition = new InternalDefinition { Name = "Fire Rating" }, IsShared = true, GUID = FireRating },
+            new Parameter { Id = new(700), Definition = new InternalDefinition { Name = "Fire Rating" }, IsShared = true, GUID = FireRating },
             Parameter.Text("\u6807\u8bb0", BuiltInParameter.ALL_MODEL_MARK),
             Parameter.Text("\u6ce8\u91ca", BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS),
             Parameter.Text("\u9762\u79ef", BuiltInParameter.HOST_AREA_COMPUTED, readOnly: true),
@@ -48,6 +48,17 @@ static class Program
             many.All.Add(Parameter.Text("Param " + n.ToString("00"), Enum.Parse<BuiltInParameter>("P" + n.ToString("00"))));
         doc.Elements[103] = many;
         doc.Elements[104] = new ElementType { Id = new ElementId(104) };
+        foreach (long id in new long[] { 106, 107, 108, 109 })
+        {
+            var element = Instance(id);
+            doc.Elements[id] = element;
+            if (id >= 108)
+                element.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS).Definition.Name = "Comments";
+            if (id == 106 || id == 108)
+                element.get_Parameter(FireRating).Definition.Name = "Comments";
+            if (id == 107)
+                element.All.Add(new Parameter { Id = new(701), Definition = new InternalDefinition { Name = "Comments" } });
+        }
         return doc;
     }
 
@@ -75,7 +86,7 @@ static class Program
         {
             foreach (string part in parts)
                 Check(ex.Message.Contains(part), name + ": " + ex.Message + " lacks " + part);
-            Check(Value(doc, 101, BuiltInParameter.ALL_MODEL_MARK) == null, name + ": something was set");
+            Check(doc.Elements.Values.SelectMany(e => e.All).All(p => !p.HasValue), name + ": something was set");
             Console.WriteLine("PASS " + name);
             return;
         }
@@ -89,6 +100,14 @@ static class Program
         Changed("shown name as before", Rendered.ShownMark, new long[] { 101 }, BuiltInParameter.ALL_MODEL_MARK, "D-02");
         Changed("identifier as before", Rendered.ByMember, new long[] { 101 }, BuiltInParameter.ALL_MODEL_MARK, "D-03");
         Changed("labels looked up once for two elements", Rendered.TwoElements, new long[] { 101, 105 }, BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS, "Both");
+        Refused("shared name and English label", Rendered.SharedCollision,
+                "106: 2 parameters", "ALL_MODEL_INSTANCE_COMMENTS", FireRating.ToString());
+        Refused("project name and English label", Rendered.ProjectCollision,
+                "107: 2 parameters", "ALL_MODEL_INSTANCE_COMMENTS", "701");
+        Refused("same collision on English UI", Rendered.EnglishCollision,
+                "108: 2 parameters", "ALL_MODEL_INSTANCE_COMMENTS", FireRating.ToString());
+        Changed("same parameter matches both names", Rendered.SameParameter, new long[] { 109 },
+                BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS, "x");
         Refused("two members with one english label", Rendered.Ambiguous,
                 "102: 2 parameters are named \"Mark\" (ALL_MODEL_MARK, DOOR_NUMBER); use the BuiltInParameter identifier or the shared parameter GUID");
         Refused("english name of a read-only parameter", Rendered.ReadOnlyEnglish, "101: \"Area\" is read-only there");

@@ -547,19 +547,12 @@ def test_every_character_that_ends_a_csharp_literal_or_line_is_escaped(tmp_path)
     assert code.startswith('string levelName = "x\\r\\na\\u0085b\\u2028c\\u2029d\\0\\ud800";')
 
 
-# Packs whose C# was changed on purpose after 0.11.1: their renders no longer match the release bytes.
-# Each still renders without errors, and the host's string spelling of a number renders the same bytes.
-CODE_CHANGED_SINCE_0_11_1 = {
-    "set_parameter",                                   # English names on any UI language
-    "create_door", "create_door_on_wall",              # wall height from parameters, fewer regenerations
-    "create_window", "create_window_on_wall",
-    "create_column", "create_structural_column",       # height from constraints or instance length
-    "move_elements",                                  # position from a location point or curve only
-}
-
-
 def test_every_built_in_fixture_matches_0_11_1_bytes(tmp_path):
-    """UTF-8 SHA-256 goldens from ToolStore.render in git revision 7d67c27."""
+    """SHA-256 of UTF-8 renders with 0.11.1 string spelling (7d67c27).
+
+    The 0.15.2 baseline refresh covers both column packs, all four door/window
+    packs, move_elements and set_parameter.
+    """
     golden = json.loads(Path(__file__).with_name("fixture_renders_0.11.1.json").read_text(encoding="utf-8"))
     store = ToolStore(user_dir=tmp_path / "user")
     seen = set()
@@ -575,8 +568,6 @@ def test_every_built_in_fixture_matches_0_11_1_bytes(tmp_path):
                 code, errors = store.render(tool.name, values)
                 assert errors == [], (key, errors)
                 renders.append(code)
-                if tool.name in CODE_CHANGED_SINCE_0_11_1:
-                    continue
                 if tool.name == "list_elements":
                     # Pack 1.1.0 appended Name. Compare the rest of the render to the release.
                     code = code.replace(", Name = e.Name", "", 1)

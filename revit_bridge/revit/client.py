@@ -300,8 +300,15 @@ class RevitClient:
         reader, writer = self._reader, self._writer
         if reader is None or writer is None:
             raise ConnectionError("Revit add-in connection was closed")
+        # Backpressure and the reply share one budget, even after the caller leaves.
+        deadline = time.monotonic() + timeout
         writer.write(data)
-        await writer.drain()
+        try:
+            await asyncio.wait_for(writer.drain(), timeout=deadline - time.monotonic())
+        except asyncio.TimeoutError:
+            # close() alone would keep trying to flush a partial request indefinitely.
+            writer.transport.abort()
+            return None
 
         # Read the response: the add-in sends raw UTF-8 JSON with no delimiter.
         # Several objects may share one read (e.g. a late reply followed by
@@ -309,7 +316,6 @@ class RevitClient:
         # Loop to skip stale responses whose id doesn't match request_id. The
         # deadline is checked before every read, and scanning a read costs
         # time in proportion to its size, so a long reply cannot outlast it.
-        deadline = time.monotonic() + timeout
         frames = _Framer()
         while True:
             try:

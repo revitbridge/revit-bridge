@@ -5,7 +5,9 @@ description: >-
   Set one instance parameter to one value on the listed element ids or the elements selected in Revit (at most 100).
   Name the parameter by its BuiltInParameter identifier (language independent, such as
   ALL_MODEL_INSTANCE_COMMENTS), its shared parameter GUID, or the name Revit shows; the English
-  name of a built-in parameter (Mark, Comments) works on a Revit in any UI language. A name that
+  name of a built-in parameter (Mark, Comments) is case-insensitive in any UI language.
+  If the shown name and English label match different parameters, the tool refuses the
+  change and lists their identifiers. A name that
   matches nothing is refused with up to 20 writable parameters of the element, as shown name
   (identifier). The value is
   text: lengths in mm, whole numbers, yes or no for Yes/No parameters, an element id for
@@ -60,7 +62,7 @@ code_template: |
       throw new InvalidOperationException("REFUSED: " + selected.Count + " elements are selected; this tool changes at most " + MaxSelected + " per run. Select fewer.");
 
   // The parameter: a BuiltInParameter identifier, a shared parameter GUID, or the name Revit shows,
-  // else the English name of a built-in parameter (the shown name is in the UI's language).
+  // or the English name of a built-in parameter (the shown name is in the UI's language).
   BuiltInParameter builtIn = BuiltInParameter.INVALID;
   bool byBuiltIn = char.IsLetter(parameterName[0]) && Enum.TryParse(parameterName, out builtIn)
       && Enum.IsDefined(typeof(BuiltInParameter), builtIn) && builtIn != BuiltInParameter.INVALID;
@@ -87,7 +89,7 @@ code_template: |
       // API docs: InvalidOperationException when the member or its label in that language cannot be found.
       try
       {
-          label = LabelUtils.GetLabelFor(member, LanguageType.English_USA);
+          label = LabelUtils.GetLabelFor(member, Autodesk.Revit.ApplicationServices.LanguageType.English_USA);
       }
       catch (Autodesk.Revit.Exceptions.InvalidOperationException)
       {
@@ -95,6 +97,14 @@ code_template: |
       }
       englishLabels[member] = label;
       return label;
+  }
+
+  string Identifier(Parameter parameter)
+  {
+      BuiltInParameter member = MemberOf(parameter);
+      if (member != BuiltInParameter.INVALID)
+          return member.ToString();
+      return parameter.IsShared ? parameter.GUID.ToString() : "project parameter " + parameter.Id.ToString();
   }
 
   // The first element that has no such parameter: the refusal lists what it has instead.
@@ -111,34 +121,25 @@ code_template: |
           found = element.get_Parameter(sharedGuid);
       else
       {
-          IList<Parameter> named = element.GetParameters(parameterName);
-          if (named.Count > 1)
+          // The same parameter can match both names, even through different API wrappers.
+          var matches = new Dictionary<ElementId, Parameter>();
+          foreach (Parameter candidate in element.GetParameters(parameterName))
+              matches[candidate.Id] = candidate;
+          foreach (Parameter candidate in element.Parameters)
           {
-              why = named.Count + " parameters are named \"" + parameterName + "\"; use the BuiltInParameter identifier or the shared parameter GUID";
+              BuiltInParameter member = MemberOf(candidate);
+              if (member != BuiltInParameter.INVALID
+                  && string.Equals(EnglishLabel(member), parameterName, StringComparison.OrdinalIgnoreCase))
+                  matches[candidate.Id] = candidate;
+          }
+          if (matches.Count > 1)
+          {
+              why = matches.Count + " parameters are named \"" + parameterName + "\" ("
+                  + string.Join(", ", matches.Values.Select(Identifier).OrderBy(n => n, StringComparer.Ordinal))
+                  + "); use the BuiltInParameter identifier or the shared parameter GUID";
               return null;
           }
-          found = named.Count == 1 ? named[0] : null;
-          // GetParameters matches the name the UI shows: on a Revit in another language "Mark" finds
-          // nothing there. Compare the name with each built-in parameter's English label instead.
-          if (found == null)
-          {
-              var english = new List<Parameter>();
-              foreach (Parameter candidate in element.Parameters)
-              {
-                  BuiltInParameter member = MemberOf(candidate);
-                  if (member != BuiltInParameter.INVALID
-                      && string.Equals(EnglishLabel(member), parameterName, StringComparison.OrdinalIgnoreCase))
-                      english.Add(candidate);
-              }
-              if (english.Count > 1)
-              {
-                  why = english.Count + " parameters are named \"" + parameterName + "\" ("
-                      + string.Join(", ", english.Select(p => MemberOf(p).ToString()).OrderBy(n => n, StringComparer.Ordinal))
-                      + "); use the BuiltInParameter identifier or the shared parameter GUID";
-                  return null;
-              }
-              found = english.Count == 1 ? english[0] : null;
-          }
+          found = matches.Values.SingleOrDefault();
       }
       if (found == null)
       {

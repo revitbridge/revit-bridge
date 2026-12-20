@@ -1,7 +1,7 @@
 """Run the shipped door and window templates against independently specified host/instance geometry.
 
 The stand-in wall has no bounding box. A new instance has a host immediately, but its location
-and head height stay stale until the document regenerates.
+stays stale until the document regenerates.
 """
 import re
 
@@ -24,11 +24,12 @@ def cases_for(tool):
     if tool != "create_door":
         upper["sill_height"] = sill["sill_height"] = 300
     at_base = {**basic, "sill_height": 725} if tool == "create_door_on_wall" else basic
-    return {"Default": basic, "Upper": upper, "Sill": sill, "AtBase": at_base}
+    high = {**basic, "level_name": "Upper"} if tool == "create_door" else {**basic, "sill_height": 3000}
+    return {"High": high, "Default": basic, "Upper": upper, "Sill": sill, "AtBase": at_base}
 
 
 @pytest.mark.parametrize("tool", TOOLS)
-def test_opening_fits_host_and_reports_placed_point(tmp_path, tool):
+def test_opening_uses_revit_placement_and_reports_instance_values(tmp_path, tool):
     output = simulate(tmp_path, "opening_simulation", tool, cases_for(tool))
     assert "PASS default placement and final point" in output
     assert "PASS cross-level placement and flip" in output
@@ -37,9 +38,8 @@ def test_opening_fits_host_and_reports_placed_point(tmp_path, tool):
     assert ("PASS one extra regeneration for a changed sill" in output) is (tool != "create_door")
     if "door" in tool:
         assert "PASS door at wall bottom reports X 1500" in output
-        assert "PASS wall bottom, head, fallback heights and unreadable dimensions" in output
-    else:
-        assert "PASS wall height from parameters, skipped when not reported" in output
+    assert "PASS nominal wall height does not limit placement" in output
+    assert "PASS Revit placement refusal and host readback" in output
 
 
 # The last regeneration depends on which changes need a readback.
@@ -58,17 +58,15 @@ def test_no_bounding_box_and_regeneration_before_readback(tool):
     code = pack.code_template
     assert "BoundingBox" not in code and "wallBox" not in code
     for parameter in ("WALL_BASE_CONSTRAINT", "WALL_BASE_OFFSET", "WALL_USER_HEIGHT_PARAM"):
-        assert f"wall.get_Parameter(BuiltInParameter.{parameter})" in code
+        assert parameter not in code
     calls = [m.start() for m in re.finditer(r"document\.Regenerate\(\)", code)]
     assert len(calls) == 3, tool
     created = code.index("NewFamilyInstance(")
     activate, placed, changed = calls
     assert code.index("if (!symbol.IsActive)") < code.index("symbol.Activate();") < activate < created
-    assert created < placed < code.index(".Host == null", created) < changed
+    assert created < placed < code.index(".Host;", created) < changed
     assert ".Location" not in code[created:placed]
     assert "INSTANCE_HEAD_HEIGHT_PARAM" not in code[created:placed]
     assert placed < code.index(CHANGE_GUARD[tool], placed) < changed
-    # Every check against the wall's height needs its range to be known.
-    for line in code.splitlines():
-        if ("wallBottom" in line or "wallTop" in line) and line.lstrip().startswith("if ("):
-            assert line.lstrip().startswith("if (rangeKnown && "), (tool, line)
+    assert "up to three" in pack.description
+    assert "HostId = idOf(host.Id)" in code and "SillHeightMm =" in code

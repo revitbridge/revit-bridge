@@ -25,6 +25,7 @@ from revit_bridge.snapshot.query import LEVELS_CODE
 from revit_bridge.spec.gate import Gate
 from revit_bridge.spec.models import Action, ParamBinding, Source, TaskSpec
 
+from tests.csharp_simulation import simulate
 from tests.fake_revit import FakeRevit
 
 ROOT = Path(__file__).resolve().parents[1] / "capabilities"
@@ -207,6 +208,9 @@ def test_every_refusal_throws_and_the_snippet_returns_only_its_result(name):
                if not any(start < m.start() < end for start, end in spans)]
     assert len(returns) == 1, (name, [code[r:r + 40] for r in returns])
     assert code[returns[0]:].startswith("return new") and code[:returns[0]].endswith("\n"), name
+    if name == "move_elements":
+        assert 'Status = positionNotReadBackIds.Count == 0 ? "Moved" : "Submitted (position not read back)"' in code
+        return
     statuses = re.findall(r'Status = "(\w+)"', code)
     assert len(statuses) == 1 and statuses[0] in {"Created", "Changed", "Moved", "Deleted", "Ok"}, (name, statuses)
 
@@ -232,7 +236,8 @@ def test_refusals_carry_the_marker_and_failures_do_not(name):
 
 # The one catch that is not a rethrow: set_parameter skips a built-in member LabelUtils has no English
 # label for (API docs: GetLabelFor throws InvalidOperationException then) and goes on with the next one.
-LABEL_LOOKUP = ("try\n    {\n        label = LabelUtils.GetLabelFor(member, LanguageType.English_USA);\n    }\n"
+LABEL_CALL = "label = LabelUtils.GetLabelFor(member, Autodesk.Revit.ApplicationServices.LanguageType.English_USA);"
+LABEL_LOOKUP = ("try\n    {\n        " + LABEL_CALL + "\n    }\n"
                 "    catch (Autodesk.Revit.Exceptions.InvalidOperationException)\n    {\n        label = null;\n    }")
 
 
@@ -242,7 +247,7 @@ def test_no_catch_swallows_an_error(name):
     code = code_of(name)
     if name == "set_parameter":
         assert code.count(LABEL_LOOKUP) == 1
-        code = code.replace(LABEL_LOOKUP, "label = LabelUtils.GetLabelFor(member, LanguageType.English_USA);")
+        code = code.replace(LABEL_LOOKUP, LABEL_CALL)
     for caught in re.findall(r"\bcatch\s*\(([^)]*)\)", code):
         assert caught.split()[0] in CAUGHT, (name, caught)
     for body in blocks_after(code, "catch"):
@@ -348,12 +353,15 @@ def test_messages_name_no_internal_enum_and_parameter_types_are_spelled_once(nam
 @pytest.mark.parametrize("name", ("create_door", "create_window", "create_room", "create_ceiling"))
 def test_a_created_element_is_null_checked_before_use(name):
     code = code_of(name)
-    created = re.search(r"^[\w.]+ (\w+) = (?=document\.Create\.NewFamilyInstance\(|document\.Create\.NewRoom\(|Ceiling\.Create\()",
+    created = re.search(r"^ *(?:[\w.]+ )?(\w+) = (?=document\.Create\.NewFamilyInstance\(|document\.Create\.NewRoom\(|Ceiling\.Create\()",
                         code, re.MULTILINE)
     assert created, name
     after = code[created.end():]
-    statement_end = after.index(";")
-    assert after[statement_end:].lstrip(";\n ").startswith(f"if ({created.group(1)} == null)"), name
+    # A placement refusal may be rethrown between the call and the null check.
+    rest = after[after.index(";") + 1:]
+    variable = created.group(1)
+    next_use = re.search(rf"\b{variable}\b", rest)
+    assert next_use and next_use.start() == rest.index(f"if ({variable} == null)") + len("if (")
 
 
 # -- parameters from the model ---------------------------------------------------------------------
@@ -448,14 +456,25 @@ def test_column_height_falls_back_only_to_a_positive_instance_length(name):
     assert read < code.index("if (value > 0) height = value;") < code.index("HeightMm = Mm(height)")
 
 
-def test_move_reports_ids_without_a_position_and_keeps_them_in_the_move():
+def test_move_locationless_elements_and_sketch_hosts(tmp_path):
+    vector = {"x": 100, "y": 0, "z": 0}
+    output = simulate(tmp_path, "move_simulation", "move_elements", {
+        "Invalid": {**vector, "element_ids": "1,11,12,13,14,15,16"},
+        "Mixed": {**vector, "element_ids": "1,2,3,4,5"},
+        "Point": {**vector, "element_ids": "1"},
+    })
+    assert "PASS refused all six ids before moving" in output
+    assert "PASS submitted hosts and verified point" in output
+
+
+def test_move_reports_ids_without_a_readable_point_or_curve():
     data = data_for("move_elements")
     code = data["code_template"]
     check = code.index("if (position != null && !XYZ.IsWithinLengthLimits(position + vector))")
     move = code.index("ElementTransformUtils.MoveElements(document, selected, vector)")
-    assert "has no position" not in code
+    assert code.index("location == null") < check
     assert check < code.index("before[id] = position;") < move
-    after = code.index("XYZ after = start == null ? null : PositionOf(element);", move)
+    after = code.index("XYZ after = start == null ? null : PositionOf(element.Location);", move)
     report = code.index("positionNotReadBackIds.Add(idOf(id));", after)
     assert report < code.index("continue;", report) < code.index("XYZ shift = after - start;")
     assert "ElementIds = selected.Select(idOf).ToList()" in code and "Count = selected.Count" in code
@@ -468,7 +487,7 @@ def test_move_refuses_grids_before_looking_for_a_position():
     data = data_for("move_elements")
     code = data["code_template"]
     grid = code.index("if (element is Grid)")
-    assert code.index("if (element is Level)") < grid < code.index("XYZ position = PositionOf(element);")
+    assert code.index("if (element is Level)") < grid < code.index("Location location = element.Location;")
     assert code[grid:].split("\n", 1)[1].lstrip().startswith(THROW + '"REFUSED: Grids are not moved by this tool')
     assert "Grids are not moved by this tool" in data["description"] and "move grid" in data["not_for"]
 
@@ -491,11 +510,6 @@ def test_move_asks_for_every_distance():
             assert param["name"] in {"x", "y", "z"}
             assert param["source"] == "designer" and param["required"] is True and "default" not in param
     assert 'REFUSED: The move is zero' in code_of("move_elements")
-
-
-def test_a_window_sill_at_or_above_the_wall_top_is_refused_without_the_type_height():
-    code = code_of("create_window")
-    assert "if (rangeKnown && bottom >= wallTop - tolerance)" in code
 
 
 @pytest.mark.parametrize("name", QUERIES)
@@ -627,15 +641,6 @@ def test_point_and_distance_placement_have_separate_required_inputs(store, eleme
     assert "offset_along_wall" not in {p["name"] for p in xy["parameters"]}
     code, errors = store.render(along["name"], {"wall_id": 101, "type_name": "Sample", "offset_along_wall": 0})
     assert errors == [] and 'toFeet("Distance along the wall", "0")' in code
-
-
-@pytest.mark.parametrize("tool", ["create_door", "create_door_on_wall"])
-def test_requested_door_elevation_must_be_within_host_wall_before_placement(tool):
-    code = code_of(tool)
-    creation = code.index("NewFamilyInstance(")
-    assert code.index("bottom < wallBottom - tolerance") < creation
-    assert code.index("bottom >= wallTop - tolerance") < creation
-    assert "toMm(wallBottom - level.ProjectElevation)" in code
 
 
 def test_a_refusal_is_refused_not_failed_and_leaves_the_counters_alone(tmp_path):

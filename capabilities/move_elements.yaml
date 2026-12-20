@@ -5,11 +5,13 @@ description: >-
   Move the listed element ids or the elements selected in Revit (at most 100) together by
   one vector in mm. Pinned elements, element types, views and levels stop the run.
   Grids are not moved by this tool. A grid in the selection also stops the run.
+  Elements with no Location stop the run, except floors, roofs and ceilings.
   The tool checks the displacement of each location point or curve start. If one stayed
   in place, the whole move is rolled back. NotAsRequested lists elements that moved by a
   different amount. For elements without a readable point or curve, the tool relies on
   Revit to report failure and lists their ids under PositionNotReadBackIds.
-  The result includes all moved ids and there is no validator.
+  If any position could not be read back, the status reports only that the move was submitted.
+  The result includes all submitted ids and there is no validator.
 version: "1.0.0"
 revit_versions: ["2021", "2023", "2024", "2025", "2026", "2027"]
 code_template: |
@@ -71,12 +73,12 @@ code_template: |
       throw new InvalidOperationException("REFUSED: " + selected.Count + " elements are selected; this tool moves at most " + MaxSelected + " per run. Select fewer.");
 
   // Only a location point or the start of a location curve gives a position to compare.
-  XYZ PositionOf(Element element)
+  XYZ PositionOf(Location location)
   {
-      LocationPoint point = element.Location as LocationPoint;
+      LocationPoint point = location as LocationPoint;
       if (point != null)
           return point.Point;
-      LocationCurve curve = element.Location as LocationCurve;
+      LocationCurve curve = location as LocationCurve;
       if (curve != null && curve.Curve != null)
           return curve.Curve.GetEndPoint(0);
       return null;
@@ -96,13 +98,20 @@ code_template: |
       if (element is Grid)
           throw new InvalidOperationException("REFUSED: Grids are not moved by this tool (element " + idOf(id) + " is a grid). Deselect the grids and run it again.");
       if (element.Pinned) { problems.Add(idOf(id) + " is pinned; unpin it in Revit first"); continue; }
-      XYZ position = PositionOf(element);
+      Location location = element.Location;
+      // Revit can move these sketch-based hosts even without an element location.
+      if (location == null && !(element is Floor || element is RoofBase || element is Ceiling))
+      {
+          problems.Add(idOf(id) + " has no location in the model");
+          continue;
+      }
+      XYZ position = PositionOf(location);
       if (position != null && !XYZ.IsWithinLengthLimits(position + vector)) { problems.Add(idOf(id) + " would end up outside the model's limits"); continue; }
       before[id] = position;
   }
   if (problems.Count > 0)
       throw new InvalidOperationException("REFUSED: Nothing was moved: " + problems.Count + " of " + selected.Count + " selected elements cannot be moved. "
-          + string.Join("; ", problems.Take(5)) + (problems.Count > 5 ? "; and " + (problems.Count - 5) + " more." : "."));
+          + string.Join("; ", problems) + ".");
 
   // 2. Move them in one call (a host and its selected dependents move together), then read back.
   // Revit's own refusals of this selection (API docs: ArgumentException for elements it cannot
@@ -129,7 +138,7 @@ code_template: |
       if (element == null)
           throw new InvalidOperationException("Element " + idOf(id) + " cannot be found after the move; nothing was moved.");
       XYZ start = before[id];
-      XYZ after = start == null ? null : PositionOf(element);
+      XYZ after = start == null ? null : PositionOf(element.Location);
       if (after == null)
       {
           positionNotReadBackIds.Add(idOf(id));
@@ -150,7 +159,7 @@ code_template: |
 
   return new
   {
-      Status = "Moved",
+      Status = positionNotReadBackIds.Count == 0 ? "Moved" : "Submitted (position not read back)",
       ElementIds = selected.Select(idOf).ToList(),
       Count = selected.Count,
       VectorMm = new { X = toMm(vector.X), Y = toMm(vector.Y), Z = toMm(vector.Z) },

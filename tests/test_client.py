@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import json
+import socket
 import time
 
 import pytest
@@ -367,6 +369,123 @@ def test_a_request_with_its_own_budget_behind_an_abandoned_one_is_never_sent():
     assert waited < 0.3                                            # no longer than its own budget
     assert sent_meanwhile == ["slow"]
     assert after.success is True and after.result == "own reply" and connections == 1
+
+
+def test_a_peer_that_never_reads_cannot_hold_the_lock_past_the_exchange_timeout():
+    async def scenario():
+        async with FakeRevit() as server:
+            client = RevitClient(settings=_settings(server))
+            # Start on a real, backpressured stream. Reconnect to the answering server.
+            sender, peer = socket.socketpair()
+            with peer:
+                sender.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+                peer.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+                sender.setblocking(False)
+                block = bytes(65536)
+                with pytest.raises(BlockingIOError):
+                    for _ in range(512):
+                        sender.send(block)
+                client._reader, client._writer = await asyncio.open_connection(sock=sender)
+                writer = client._writer
+                try:
+                    task = asyncio.create_task(client.send_command("large", {"data": "x" * 1048576}, timeout=0.3))
+                    async with asyncio.timeout(1.0):
+                        while writer.transport.get_write_buffer_size() == 0:
+                            await asyncio.sleep(0)
+                    exchange = client._in_flight
+                    task.cancel()
+                    with pytest.raises(asyncio.CancelledError):
+                        await task
+                    response = await asyncio.wait_for(asyncio.shield(exchange), 1.0)
+                    assert not response.success and response.error == "Timeout after 0.3s"
+                    assert not client.connected and not client._lock.locked()
+                    assert await asyncio.wait_for(client.ping(), 1.0)
+                    assert server.connections == 1
+                finally:
+                    writer.transport.abort()
+                    await client.disconnect()
+
+    with asyncio.Runner(loop_factory=asyncio.SelectorEventLoop) as runner:
+        runner.run(scenario())
+
+
+async def _cancel_after_receipt(client, received):
+    task = asyncio.create_task(client.send_command("slow"))
+    await asyncio.wait_for(received.wait(), 1.0)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert client._lock.locked()
+
+
+def test_task_cancel_leaves_the_next_call_its_own_reply():
+    async def scenario():
+        received = asyncio.Event()
+
+        def handler(request):
+            if request["method"] == "slow":
+                received.set()
+                return [0.1, FakeRevit.ok(request["id"], "late")]
+            return FakeRevit.ok(request["id"], "own")
+
+        async with FakeRevit(handler) as server:
+            client = RevitClient(settings=_settings(server))
+            try:
+                await _cancel_after_receipt(client, received)
+                response = await asyncio.wait_for(client.send_command("next"), 1.0)
+                assert response.success and response.result == "own" and server.connections == 1
+                assert [kind for kind, _, _ in server.events] == ["request", "reply", "request", "reply"]
+            finally:
+                await client.disconnect()
+
+    asyncio.run(scenario())
+
+
+def test_peer_close_during_an_abandoned_exchange_releases_the_lock():
+    async def scenario():
+        received = asyncio.Event()
+
+        def handler(request):
+            if request["method"] == "slow":
+                received.set()
+                return FakeRevit.closing(0.1)
+            return FakeRevit.default_handler(request)
+
+        async with FakeRevit(handler) as server:
+            client = RevitClient(settings=_settings(server))
+            try:
+                await _cancel_after_receipt(client, received)
+                assert await asyncio.wait_for(client.ping(), 1.0)
+                assert server.connections == 2 and not client._lock.locked()
+            finally:
+                await client.disconnect()
+
+    asyncio.run(scenario())
+
+
+def test_disconnect_retrieves_the_pending_exchange_exception():
+    errors = []
+
+    async def scenario():
+        asyncio.get_running_loop().set_exception_handler(lambda loop, context: errors.append(context["message"]))
+        received = asyncio.Event()
+
+        def handler(request):
+            received.set()
+            return []
+
+        async with FakeRevit(handler) as server:
+            client = RevitClient(settings=_settings(server))
+            await _cancel_after_receipt(client, received)
+            await client.disconnect()
+            # Wait for completion without retrieving the task's exception ourselves.
+            async with asyncio.timeout(1.0):
+                async with client._lock:
+                    assert client._in_flight is None
+
+    asyncio.run(scenario())
+    gc.collect()
+    assert errors == []
 
 
 def _pieces(data: bytes, size: int) -> list[bytes]:

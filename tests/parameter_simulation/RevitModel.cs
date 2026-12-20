@@ -1,5 +1,8 @@
 // Offline stand-ins for the Revit API members set_parameter uses. A model on a Revit whose UI is in
 // another language: the names Definition.Name shows are not English, LabelUtils knows the English labels.
+// The rendered snippet already imports System, System.Linq and System.Collections.Generic.
+global using Autodesk.Revit.DB;
+global using Autodesk.Revit.UI;
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -26,18 +29,24 @@ enum BuiltInParameter
     P16 = -2000016, P17 = -2000017, P18 = -2000018, P19 = -2000019, P20 = -2000020,
     P21 = -2000021, P22 = -2000022,
 }
-enum LanguageType { Unknown, English_USA, Chinese_Simplified }
+namespace Autodesk.Revit.ApplicationServices
+{
+    enum LanguageType { Unknown, English_USA, Chinese_Simplified }
+}
 enum StorageType { None, Integer, Double, String, ElementId }
-enum UnitTypeId { Millimeters }
+namespace Autodesk.Revit.DB
+{
+    enum UnitTypeId { Millimeters }
+}
 
 static class LabelUtils
 {
     // Every member this model knows, by its English label. A member without a label throws, as the
     // API documents (InvalidOperationException); a value outside the enum is a pack error here.
     public static readonly Dictionary<BuiltInParameter, int> Calls = new();
-    public static string GetLabelFor(BuiltInParameter member, LanguageType language)
+    public static string GetLabelFor(BuiltInParameter member, Autodesk.Revit.ApplicationServices.LanguageType language)
     {
-        if (language != LanguageType.English_USA)
+        if (language != Autodesk.Revit.ApplicationServices.LanguageType.English_USA)
             throw new Exception("the pack asked for a label in " + language);
         if (!Enum.IsDefined(typeof(BuiltInParameter), member))
             throw new Exception("the pack asked for the label of an undefined member " + (int)member);
@@ -100,6 +109,7 @@ class InternalDefinition : Definition { public BuiltInParameter BuiltInParameter
 class Parameter
 {
     public Definition Definition;
+    public ElementId Id;
     public StorageType StorageType = StorageType.String;
     public bool IsReadOnly, IsShared;
     public Guid GUID;
@@ -115,7 +125,7 @@ class Parameter
     public bool Set(ElementId value) => false;
 
     public static Parameter Text(string shown, BuiltInParameter member, bool readOnly = false) =>
-        new() { Definition = new InternalDefinition { Name = shown, BuiltInParameter = member }, IsReadOnly = readOnly };
+        new() { Id = new((long)member), Definition = new InternalDefinition { Name = shown, BuiltInParameter = member }, IsReadOnly = readOnly };
 }
 
 // Revit's ParameterSet is a non-generic collection.
@@ -140,10 +150,13 @@ class Element
 class ElementType : Element { }
 
 class Selection { public ICollection<ElementId> GetElementIds() => new List<ElementId>(); }
-class UIDocument
+namespace Autodesk.Revit.UI
 {
-    public UIDocument(Document document) { }
-    public Selection Selection => new();
+    class UIDocument
+    {
+        public UIDocument(Document document) { }
+        public Selection Selection => new();
+    }
 }
 
 class Document

@@ -6,11 +6,12 @@ description: >-
   with its sill the given height (mm) above the wall's base level. The window type is a loaded
   window type name; when two families have a type of that name, give it as "Family: Type".
   Refusals (no such wall, curtain or stacked wall, no such or ambiguous type, a point off the
-  wall or too close to its ends, a window that would stick out of the wall) stop the run and
-  change nothing. The wall's height comes from its base level, base offset and unconnected height;
-  when the wall does not report those, the sill and head are not checked against it.
+  wall or too close to its ends) stop the run and change nothing.
   The optional level_name sets the level for sill height and flip reverses the window facing.
-  The model regenerates once after placement.
+  Revit determines whether the wall can host the opening at this elevation.
+  The result reports the instance's host and sill height in mm.
+  The model regenerates up to three times, after placement and, if needed,
+  after type activation and after a sill change.
 version: "1.0.0"
 revit_versions: ["2021", "2023", "2024", "2025", "2026", "2027"]
 code_template: |
@@ -105,51 +106,37 @@ code_template: |
       throw new InvalidOperationException("REFUSED: The window does not fit there: the point is " + toMm(Math.Min(toStart, toEnd))
           + " mm from an end of wall " + wallText + (widthParameter != null ? " and the window is " + toMm(2 * halfWidth) + " mm wide." : "."));
 
-  // 4. Vertically: sill and head inside the wall's height range when the wall reports it; the head
-  // only when the type's height is readable too (on Revit 2026 the window's insertion Z was the
-  // level's ProjectElevation plus the sill). The range comes from the wall's parameters: the
-  // elevation of its base level (ProjectElevation, in model coordinates, whatever the level type's
-  // elevation base) plus its base offset, up by its unconnected height (Revit keeps that at the
-  // wall's height when a top level constrains it). A parameter that is missing or has no value
-  // leaves the range unknown, and the checks against the wall are skipped.
-  Parameter heightParameter = lengthOf(symbol, BuiltInParameter.WINDOW_HEIGHT, BuiltInParameter.FAMILY_HEIGHT_PARAM);
-  Parameter wallBaseLevel = wall.get_Parameter(BuiltInParameter.WALL_BASE_CONSTRAINT);
-  Parameter wallBaseOffset = wall.get_Parameter(BuiltInParameter.WALL_BASE_OFFSET);
-  Parameter wallHeight = wall.get_Parameter(BuiltInParameter.WALL_USER_HEIGHT_PARAM);
-  Level baseLevel = wallBaseLevel != null && wallBaseLevel.HasValue && wallBaseLevel.StorageType == StorageType.ElementId
-      ? document.GetElement(wallBaseLevel.AsElementId()) as Level : null;
-  bool rangeKnown = baseLevel != null
-      && wallBaseOffset != null && wallBaseOffset.HasValue && wallBaseOffset.StorageType == StorageType.Double
-      && wallHeight != null && wallHeight.HasValue && wallHeight.StorageType == StorageType.Double;
-  double wallBottom = rangeKnown ? baseLevel.ProjectElevation + wallBaseOffset.AsDouble() : 0;
-  double wallTop = rangeKnown ? wallBottom + wallHeight.AsDouble() : 0;
   double bottom = level.ProjectElevation + sill;
-  if (rangeKnown && bottom < wallBottom - tolerance)
-      throw new InvalidOperationException("REFUSED: A sill " + toMm(sill) + " mm above level " + level.Name + " is below the bottom of wall " + wallText + ".");
-  if (rangeKnown && bottom >= wallTop - tolerance)
-      throw new InvalidOperationException("REFUSED: A sill " + toMm(sill) + " mm above level " + level.Name + " is at or above the top of wall " + wallText + ". Lower the sill.");
-  if (rangeKnown && heightParameter != null && bottom + heightParameter.AsDouble() > wallTop + tolerance)
-      throw new InvalidOperationException("REFUSED: The window does not fit: its head would be " + toMm(bottom + heightParameter.AsDouble() - wallTop)
-          + " mm above the top of wall " + wallText + ". Lower the sill or pick a shorter type.");
 
-  // 5. Regenerate once after placement, and also after type activation or a sill change if needed.
-  // Nothing read here depends on the flip.
+  // 4. Let Revit place the opening. Unconnected height cannot describe an edited or attached wall.
   if (!symbol.IsActive)
   {
       symbol.Activate();
       document.Regenerate();
   }
-  FamilyInstance window = document.Create.NewFamilyInstance(new XYZ(onWall.X, onWall.Y, bottom), symbol, wall, level,
-      Autodesk.Revit.DB.Structure.StructuralType.NonStructural);
+  FamilyInstance window;
+  try
+  {
+      window = document.Create.NewFamilyInstance(new XYZ(onWall.X, onWall.Y, bottom), symbol, wall, level,
+          Autodesk.Revit.DB.Structure.StructuralType.NonStructural);
+  }
+  catch (Autodesk.Revit.Exceptions.ArgumentException ex) when (!(ex is Autodesk.Revit.Exceptions.ArgumentNullException))
+  {
+      throw new InvalidOperationException("REFUSED: " + ex.Message);
+  }
+  catch (Autodesk.Revit.Exceptions.InvalidOperationException ex)
+  {
+      throw new InvalidOperationException("REFUSED: " + ex.Message);
+  }
   if (window == null)
       throw new InvalidOperationException("Revit returned no window; nothing was created.");
-  // On Revit 2026 the location point and the head height of a new instance are not valid until the
-  // document regenerates (a door placed at x 1500 read back as 0): regenerate once before any readback.
+  // Regenerate before reading the new instance's host, sill or location.
   document.Regenerate();
-  if (window.Host == null || !window.Host.Id.Equals(wall.Id))
+  Element host = window.Host;
+  if (host == null || !host.Id.Equals(wall.Id))
       throw new InvalidOperationException("Revit did not place the window in wall " + wallText + "; nothing was created.");
   Parameter sillParameter = window.get_Parameter(BuiltInParameter.INSTANCE_SILL_HEIGHT_PARAM);
-  if (sillParameter == null || sillParameter.IsReadOnly)
+  if (sillParameter == null || sillParameter.StorageType != StorageType.Double || sillParameter.IsReadOnly)
       throw new InvalidOperationException("The window's sill height cannot be set; nothing was created.");
   if (!sillParameter.HasValue || Math.Abs(sillParameter.AsDouble() - sill) > ReadBackTolerance)
   {
@@ -157,7 +144,8 @@ code_template: |
           throw new InvalidOperationException("Revit refused the sill height " + toMm(sill) + " mm; nothing was created.");
       document.Regenerate();
   }
-  if (!sillParameter.HasValue || Math.Abs(sillParameter.AsDouble() - sill) > ReadBackTolerance)
+  double? actualSill = sillParameter.HasValue ? (double?)sillParameter.AsDouble() : null;
+  if (!actualSill.HasValue || Math.Abs(actualSill.GetValueOrDefault() - sill) > ReadBackTolerance)
       throw new InvalidOperationException("Revit did not keep the sill height " + toMm(sill) + " mm; nothing was created.");
 
   if (bool.Parse("{flip}"))
@@ -169,15 +157,15 @@ code_template: |
   {
       Status = "Created",
       ElementId = idOf(window.Id),
-      HostId = idOf(wall.Id),
+      HostId = idOf(host.Id),
       TypeId = idOf(symbol.Id),
       Type = symbol.FamilyName + ": " + symbol.Name,
       Level = level.Name,
       XMm = toMm(onWall.X),
       YMm = toMm(onWall.Y),
-      SillHeightMm = toMm(sillParameter.AsDouble()),
+      SillHeightMm = toMm(actualSill.GetValueOrDefault()),
       WidthChecked = widthParameter != null,
-      HeightChecked = rangeKnown && heightParameter != null
+      HeightChecked = false
   };
 parameters:
   - name: wall_id
