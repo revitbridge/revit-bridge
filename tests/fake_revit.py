@@ -7,9 +7,11 @@ the client, the pool and the MCP tools without Revit.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import copy
 import json
 import re
+import time
 
 
 class _Closing:
@@ -28,16 +30,23 @@ class FakeRevit:
     pauses that many seconds first (so the pieces arrive as separate reads).
     When ``token`` is set the server rejects requests that do not carry it,
     like the add-in does. ``connections`` counts the connections accepted.
+    ``serial=True`` handles one request at a time across all connections (its
+    pauses included), the way Revit runs one external event at a time.
+    ``events`` lists ``(kind, request id, time.monotonic())`` with kind
+    ``"request"`` when a request arrives and ``"reply"`` when a reply is written.
     """
 
     DROP = object()   # a handler returns this to close the connection without answering
 
-    def __init__(self, handler=None, token: str | None = None):
+    def __init__(self, handler=None, token: str | None = None, serial: bool = False):
         self.handler = handler or self.default_handler
         self.token = token
+        self.serial = serial
         self.requests: list[dict] = []
+        self.events: list[tuple[str, object, float]] = []
         self.connections = 0          # accepted so far
         self.open_connections = 0     # accepted and not closed by either side yet
+        self._revit = asyncio.Lock()  # held while a request is handled, when serial
         self._server: asyncio.AbstractServer | None = None
         self.port: int = 0
 
@@ -65,23 +74,27 @@ class FakeRevit:
                     break
                 request = json.loads(data.decode("utf-8"))
                 self.requests.append(request)
+                self.events.append(("request", request.get("id"), time.monotonic()))
                 close = False
-                if self.token and request.get("token") != self.token:
-                    responses = [self.error(request.get("id"), -32600,
-                                            "Unauthorized: invalid or missing token")]
-                else:
-                    result = self.handler(request)
-                    if result is self.DROP:
-                        break   # like an add-in that died mid-request
-                    if isinstance(result, _Closing):
-                        result, close = result.responses, True
-                    responses = result if isinstance(result, list) else [result]
-                for resp in responses:
-                    if isinstance(resp, float):
-                        await asyncio.sleep(resp)
-                        continue
-                    writer.write(resp if isinstance(resp, bytes) else json.dumps(resp).encode("utf-8"))
-                    await writer.drain()
+                async with self._revit if self.serial else contextlib.nullcontext():
+                    if self.token and request.get("token") != self.token:
+                        responses = [self.error(request.get("id"), -32600,
+                                                "Unauthorized: invalid or missing token")]
+                    else:
+                        result = self.handler(request)
+                        if result is self.DROP:
+                            break   # like an add-in that died mid-request
+                        if isinstance(result, _Closing):
+                            result, close = result.responses, True
+                        responses = result if isinstance(result, list) else [result]
+                    for resp in responses:
+                        if isinstance(resp, float):
+                            await asyncio.sleep(resp)
+                            continue
+                        if isinstance(resp, dict):
+                            self.events.append(("reply", resp.get("id"), time.monotonic()))
+                        writer.write(resp if isinstance(resp, bytes) else json.dumps(resp).encode("utf-8"))
+                        await writer.drain()
                 if close:
                     break
         except (ConnectionError, asyncio.IncompleteReadError):

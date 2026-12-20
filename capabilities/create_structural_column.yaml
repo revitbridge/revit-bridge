@@ -101,9 +101,12 @@ code_template: |
       throw new InvalidOperationException("REFUSED: Effective column top must be above its base.");
   if (!height.HasValue)
   {
-      // Families without level constraints can still expose their physical height.
-      var box = column.get_BoundingBox(null);
-      if (box != null) height = box.Max.Z - box.Min.Z;
+      Parameter length = column.get_Parameter(BuiltInParameter.INSTANCE_LENGTH_PARAM);
+      if (length != null && length.HasValue && length.StorageType == StorageType.Double)
+      {
+          double value = length.AsDouble();
+          if (value > 0) height = value;
+      }
   }
   double? Mm(double? value) => value.HasValue
       ? (double?)UnitUtils.ConvertFromInternalUnits(value.Value, UnitTypeId.Millimeters) : null;

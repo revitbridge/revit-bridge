@@ -8,8 +8,11 @@ description: >-
   wall, no such or ambiguous type, a point off the wall or too close to its ends for the
   door's width) stop the run and change nothing.
   The optional level_name chooses the placement level and flip reverses the door facing.
-  The bottom and head of the door opening must both fit within the host wall.
   XMm, YMm and ZMm report the placed instance's location.
+  Revit determines whether the wall can host the opening at this elevation.
+  The result reports the instance's host and sill height in mm when available.
+  The model regenerates up to three times, after placement and, if needed,
+  after type activation and after a flip.
 version: "1.0.0"
 revit_versions: ["2021", "2023", "2024", "2025", "2026", "2027"]
 code_template: |
@@ -100,27 +103,8 @@ code_template: |
           + " mm from an end of wall " + wallText + (widthParameter != null ? " and the door is " + toMm(2 * halfWidth) + " mm wide." : "."));
 
   double bottom = level.ProjectElevation;
-  BoundingBoxXYZ wallBox = wall.get_BoundingBox(null);
-  if (wallBox == null)
-      throw new InvalidOperationException("REFUSED: Cannot verify the requested door elevation on the host wall.");
-  if (bottom < wallBox.Min.Z - tolerance)
-      throw new InvalidOperationException("REFUSED: The wall bottom is " + toMm(wallBox.Min.Z - level.ProjectElevation)
-          + " mm above the placement level. Use create_door_on_wall with sill_height at least this high.");
-  if (bottom >= wallBox.Max.Z - tolerance)
-      throw new InvalidOperationException("REFUSED: The requested door elevation is at or above the wall top. Wall bottom minus placement level: "
-          + toMm(wallBox.Min.Z - level.ProjectElevation) + " mm.");
-  double DoorHeight(Element element)
-  {
-      foreach (var key in new[] { BuiltInParameter.DOOR_HEIGHT, BuiltInParameter.FAMILY_HEIGHT_PARAM })
-      {
-          Parameter p = element.get_Parameter(key);
-          if (p != null && p.HasValue && p.StorageType == StorageType.Double && p.AsDouble() > 0)
-              return p.AsDouble();
-      }
-      return 0;
-  }
 
-  // 4. Place it and check that the wall hosts it.
+  // 4. Let Revit place the opening. Unconnected height cannot describe an edited or attached wall.
   if (!symbol.IsActive)
   {
       symbol.Activate();
@@ -128,12 +112,26 @@ code_template: |
   }
   // ProjectElevation: the level's height in model coordinates whatever its type's elevation base
   // (on Revit 2026 the door's insertion Z was the level's ProjectElevation).
-  FamilyInstance door = document.Create.NewFamilyInstance(new XYZ(onWall.X, onWall.Y, bottom), symbol, wall, level,
-      Autodesk.Revit.DB.Structure.StructuralType.NonStructural);
+  FamilyInstance door;
+  try
+  {
+      door = document.Create.NewFamilyInstance(new XYZ(onWall.X, onWall.Y, bottom), symbol, wall, level,
+          Autodesk.Revit.DB.Structure.StructuralType.NonStructural);
+  }
+  catch (Autodesk.Revit.Exceptions.ArgumentException ex) when (!(ex is Autodesk.Revit.Exceptions.ArgumentNullException))
+  {
+      throw new InvalidOperationException("REFUSED: " + ex.Message);
+  }
+  catch (Autodesk.Revit.Exceptions.InvalidOperationException ex)
+  {
+      throw new InvalidOperationException("REFUSED: " + ex.Message);
+  }
   if (door == null)
       throw new InvalidOperationException("Revit returned no door; nothing was created.");
+  // Regenerate before reading the new instance's host, sill or location.
   document.Regenerate();
-  if (door.Host == null || !door.Host.Id.Equals(wall.Id))
+  Element host = door.Host;
+  if (host == null || !host.Id.Equals(wall.Id))
       throw new InvalidOperationException("Revit did not place the door in wall " + wallText + "; nothing was created.");
 
   if (bool.Parse("{flip}"))
@@ -145,37 +143,21 @@ code_template: |
   XYZ placed = (door.Location as LocationPoint)?.Point;
   if (placed == null)
       throw new InvalidOperationException("REFUSED: Cannot verify the placed door's location.");
-  // Head height is relative to the placement level. Some families expose only their
-  // instance or type height; measure that height from the regenerated insertion point.
-  Parameter headParameter = door.get_Parameter(BuiltInParameter.INSTANCE_HEAD_HEIGHT_PARAM);
-  double head;
-  if (headParameter != null && headParameter.HasValue && headParameter.StorageType == StorageType.Double)
-  {
-      head = level.ProjectElevation + headParameter.AsDouble();
-      if (!(head > placed.Z))
-          throw new InvalidOperationException("REFUSED: The placed door head must be above its bottom.");
-  }
-  else
-  {
-      double height = DoorHeight(door);
-      if (height <= 0) height = DoorHeight(symbol);
-      if (height <= 0)
-          throw new InvalidOperationException("REFUSED: Cannot verify the opening height of this door family.");
-      head = placed.Z + height;
-  }
-  if (placed.Z < wallBox.Min.Z - tolerance || placed.Z >= wallBox.Max.Z - tolerance || head > wallBox.Max.Z + tolerance)
-      throw new InvalidOperationException("REFUSED: The door opening extends outside the height of wall " + wallText + ".");
+  Parameter sillParameter = door.get_Parameter(BuiltInParameter.INSTANCE_SILL_HEIGHT_PARAM);
+  double? actualSill = sillParameter != null && sillParameter.HasValue && sillParameter.StorageType == StorageType.Double
+      ? (double?)sillParameter.AsDouble() : null;
   return new
   {
       Status = "Created",
       ElementId = idOf(door.Id),
-      HostId = idOf(wall.Id),
+      HostId = idOf(host.Id),
       TypeId = idOf(symbol.Id),
       Type = symbol.FamilyName + ": " + symbol.Name,
       Level = level.Name,
       XMm = toMm(placed.X),
       YMm = toMm(placed.Y),
       ZMm = toMm(placed.Z),
+      SillHeightMm = actualSill.HasValue ? (double?)toMm(actualSill.GetValueOrDefault()) : null,
       WidthChecked = widthParameter != null
   };
 parameters:

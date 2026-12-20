@@ -4,7 +4,12 @@ display_name: Set Parameter
 description: >-
   Set one instance parameter to one value on the listed element ids or the elements selected in Revit (at most 100).
   Name the parameter by its BuiltInParameter identifier (language independent, such as
-  ALL_MODEL_INSTANCE_COMMENTS), its shared parameter GUID, or the name Revit shows. The value is
+  ALL_MODEL_INSTANCE_COMMENTS), its shared parameter GUID, or the name Revit shows; the English
+  name of a built-in parameter (Mark, Comments) is case-insensitive in any UI language.
+  If the shown name and English label match different parameters, the tool refuses the
+  change and lists their identifiers. A name that
+  matches nothing is refused with up to 20 writable parameters of the element, as shown name
+  (identifier). The value is
   text: lengths in mm, whole numbers, yes or no for Yes/No parameters, an element id for
   parameters that hold one, anything for text parameters. Every selected element is checked
   first; if any cannot take the value (a type in the selection, no such parameter, read-only,
@@ -56,12 +61,54 @@ code_template: |
   if (selected.Count > MaxSelected)
       throw new InvalidOperationException("REFUSED: " + selected.Count + " elements are selected; this tool changes at most " + MaxSelected + " per run. Select fewer.");
 
-  // The parameter: a BuiltInParameter identifier, a shared parameter GUID, or the name Revit shows.
+  // The parameter: a BuiltInParameter identifier, a shared parameter GUID, or the name Revit shows,
+  // or the English name of a built-in parameter (the shown name is in the UI's language).
   BuiltInParameter builtIn = BuiltInParameter.INVALID;
   bool byBuiltIn = char.IsLetter(parameterName[0]) && Enum.TryParse(parameterName, out builtIn)
       && Enum.IsDefined(typeof(BuiltInParameter), builtIn) && builtIn != BuiltInParameter.INVALID;
   Guid sharedGuid = Guid.Empty;
   bool byGuid = !byBuiltIn && Guid.TryParse(parameterName, out sharedGuid);
+
+  // The built-in member behind a parameter; INVALID for a shared or project parameter and for a
+  // value this API year's enum does not define.
+  BuiltInParameter MemberOf(Parameter parameter)
+  {
+      InternalDefinition definition = parameter.Definition as InternalDefinition;
+      if (definition == null || !Enum.IsDefined(typeof(BuiltInParameter), definition.BuiltInParameter))
+          return BuiltInParameter.INVALID;
+      return definition.BuiltInParameter;
+  }
+
+  // A member's English label, looked up once per run; null when Revit has none for it.
+  var englishLabels = new Dictionary<BuiltInParameter, string>();
+  string EnglishLabel(BuiltInParameter member)
+  {
+      string label;
+      if (englishLabels.TryGetValue(member, out label))
+          return label;
+      // API docs: InvalidOperationException when the member or its label in that language cannot be found.
+      try
+      {
+          label = LabelUtils.GetLabelFor(member, Autodesk.Revit.ApplicationServices.LanguageType.English_USA);
+      }
+      catch (Autodesk.Revit.Exceptions.InvalidOperationException)
+      {
+          label = null;
+      }
+      englishLabels[member] = label;
+      return label;
+  }
+
+  string Identifier(Parameter parameter)
+  {
+      BuiltInParameter member = MemberOf(parameter);
+      if (member != BuiltInParameter.INVALID)
+          return member.ToString();
+      return parameter.IsShared ? parameter.GUID.ToString() : "project parameter " + parameter.Id.ToString();
+  }
+
+  // The first element that has no such parameter: the refusal lists what it has instead.
+  Element missingFrom = null;
 
   // The parameter of one element, or null with the reason in why.
   Parameter Find(Element element, out string why)
@@ -74,19 +121,55 @@ code_template: |
           found = element.get_Parameter(sharedGuid);
       else
       {
-          IList<Parameter> named = element.GetParameters(parameterName);
-          if (named.Count > 1)
+          // The same parameter can match both names, even through different API wrappers.
+          var matches = new Dictionary<ElementId, Parameter>();
+          foreach (Parameter candidate in element.GetParameters(parameterName))
+              matches[candidate.Id] = candidate;
+          foreach (Parameter candidate in element.Parameters)
           {
-              why = named.Count + " parameters are named \"" + parameterName + "\"; use the BuiltInParameter identifier or the shared parameter GUID";
+              BuiltInParameter member = MemberOf(candidate);
+              if (member != BuiltInParameter.INVALID
+                  && string.Equals(EnglishLabel(member), parameterName, StringComparison.OrdinalIgnoreCase))
+                  matches[candidate.Id] = candidate;
+          }
+          if (matches.Count > 1)
+          {
+              why = matches.Count + " parameters are named \"" + parameterName + "\" ("
+                  + string.Join(", ", matches.Values.Select(Identifier).OrderBy(n => n, StringComparer.Ordinal))
+                  + "); use the BuiltInParameter identifier or the shared parameter GUID";
               return null;
           }
-          found = named.Count == 1 ? named[0] : null;
+          found = matches.Values.SingleOrDefault();
       }
       if (found == null)
+      {
           why = "has no instance parameter \"" + parameterName + "\" (type parameters are not changed by this tool)";
+          if (missingFrom == null)
+              missingFrom = element;
+      }
       else if (found.IsReadOnly)
           why = "\"" + parameterName + "\" is read-only there";
       return why == null ? found : null;
+  }
+
+  // Up to 20 writable instance parameters of an element as "shown name (MEMBER)" (a shared parameter
+  // with its GUID, a project parameter by its shown name alone), sorted.
+  string Writable(Element element)
+  {
+      var entries = new List<string>();
+      foreach (Parameter candidate in element.Parameters)
+      {
+          if (candidate.IsReadOnly || candidate.Definition == null)
+              continue;
+          BuiltInParameter member = MemberOf(candidate);
+          entries.Add(candidate.Definition.Name + (member != BuiltInParameter.INVALID ? " (" + member.ToString() + ")"
+              : candidate.IsShared ? " (" + candidate.GUID.ToString() + ")" : ""));
+      }
+      List<string> sorted = entries.Distinct().OrderBy(entry => entry, StringComparer.OrdinalIgnoreCase)
+          .ThenBy(entry => entry, StringComparer.Ordinal).ToList();
+      if (sorted.Count == 0)
+          return "none";
+      return string.Join(", ", sorted.Take(20)) + (sorted.Count > 20 ? ", and " + (sorted.Count - 20) + " more" : "");
   }
 
   // The value for one parameter, from the text; null with the reason in why when it cannot take it.
@@ -197,7 +280,8 @@ code_template: |
   if (problems.Count > 0)
       throw new InvalidOperationException("REFUSED: Nothing was changed: " + problems.Count + " of " + selected.Count
           + " selected elements cannot take the value \"" + valueText + "\". " + string.Join("; ", problems.Take(5))
-          + (problems.Count > 5 ? "; and " + (problems.Count - 5) + " more." : "."));
+          + (problems.Count > 5 ? "; and " + (problems.Count - 5) + " more." : ".")
+          + (missingFrom == null ? "" : " Writable instance parameters of element " + idOf(missingFrom.Id) + ": " + Writable(missingFrom) + "."));
 
   // 2. Set, then read every value back.
   var changed = new List<long>();
@@ -253,7 +337,7 @@ code_template: |
 parameters:
   - name: parameter_name
     type: string
-    description: BuiltInParameter identifier (such as ALL_MODEL_INSTANCE_COMMENTS), shared parameter GUID, or the name Revit shows
+    description: BuiltInParameter identifier (such as ALL_MODEL_INSTANCE_COMMENTS), shared parameter GUID, the name Revit shows, or the English name of a built-in parameter
     source: designer
     required: true
   - name: value

@@ -147,6 +147,8 @@ class RevitClient:
         self._reader: asyncio.StreamReader | None = None
         self._writer: asyncio.StreamWriter | None = None
         self._lock = asyncio.Lock()  # prevent concurrent command interleaving
+        # The exchange that holds the lock, kept referenced while it runs on after its caller left.
+        self._in_flight: asyncio.Future | None = None
         # Counts successful connects: what is cached per connection (the
         # add-in's capabilities) is stale once this changes.
         self.connection_generation = 0
@@ -179,7 +181,9 @@ class RevitClient:
         self.connection_generation += 1
 
     async def ensure_connected(self) -> None:
-        """Connect now if not connected (the execution flow calls this before its timed probes)."""
+        """Connect now if not connected (the execution flow calls this before its timed probes).
+        Like every call it first waits for an exchange still in flight, so the probes' budgets
+        start when Revit has answered a request an earlier caller stopped waiting for."""
         async with self._lock:
             if not self.connected:
                 await self._connect_locked()
@@ -235,30 +239,60 @@ class RevitClient:
         replaces the client's timeout for this one request.
 
         An exchange that does not complete - the add-in closed the connection,
-        it was reset, no reply within ``timeout``, or the caller cancelled the
-        call (``asyncio.wait_for`` around it) - leaves the stream in an unknown
-        state: a reply may still be on its way, or be half read. The connection
-        is dropped before the error is raised or the timeout reply returned, so
-        the next call opens a new one and starts on a message boundary. The
-        request itself is never sent again: Revit may have run it.
+        it was reset, or no reply within ``timeout`` - leaves the stream in an
+        unknown state: a reply may still be on its way, or be half read. The
+        connection is dropped before the error is raised or the timeout reply
+        returned, so the next call opens a new one and starts on a message
+        boundary. The request itself is never sent again: Revit may have run it.
+
+        A caller that stops waiting - ``asyncio.wait_for`` around the call (the
+        execution flow's probes, ``discover``) or a cancellation - does not end
+        the exchange: Revit is still running the request. The exchange goes on
+        by itself on its connection and keeps the client's lock until the reply
+        has been read (the connection is kept, on a message boundary) or its own
+        ``timeout`` has passed (the connection is dropped). The next call waits
+        for that: it is not written while Revit may still be running the
+        abandoned request, so its own timeout counts only its own work, and it
+        can never read the abandoned request's reply. A call with a budget of
+        its own (``wait_for``) stops waiting when that budget ends and has then
+        sent nothing.
         """
         timeout = self.timeout if timeout is None else timeout
-        async with self._lock:
+        await self._lock.acquire()
+        try:
             if not self.connected:
                 await self._connect_locked()
-
             request_id = self._make_id()
             payload = self._build_payload(method, params, request_id)
             data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-            try:
-                resp = await self._exchange(data, request_id, timeout)
-            except BaseException:
-                self._drop()
-                raise
-            if resp is None:
-                self._drop()
-                return RevitResponse(success=False, error=f"Timeout after {timeout}s")
-            return resp
+            exchange = asyncio.ensure_future(self._exchange_or_drop(data, request_id, timeout))
+        except BaseException:
+            self._lock.release()
+            raise
+        # From here the exchange's task owns the lock and releases it when it ends.
+        self._in_flight = exchange
+        exchange.add_done_callback(self._exchange_ended)
+        return await asyncio.shield(exchange)
+
+    async def _exchange_or_drop(self, data: bytes, request_id: str, timeout: float) -> RevitResponse:
+        """One exchange; the connection is dropped when it does not complete."""
+        try:
+            resp = await self._exchange(data, request_id, timeout)
+        except BaseException:
+            self._drop()
+            raise
+        if resp is None:
+            self._drop()
+            return RevitResponse(success=False, error=f"Timeout after {timeout}s")
+        return resp
+
+    def _exchange_ended(self, task: asyncio.Future) -> None:
+        if self._in_flight is task:
+            self._in_flight = None
+        self._lock.release()
+        if not task.cancelled() and task.exception() is not None:
+            # Retrieved here as well: a caller that stopped waiting never sees it.
+            _log.debug("[send_command] exchange ended with %s", type(task.exception()).__name__)
 
     async def _exchange(self, data: bytes, request_id: str, timeout: float) -> RevitResponse | None:
         """Write one request and read until the reply with ``request_id``; None on timeout.
@@ -266,8 +300,15 @@ class RevitClient:
         reader, writer = self._reader, self._writer
         if reader is None or writer is None:
             raise ConnectionError("Revit add-in connection was closed")
+        # Backpressure and the reply share one budget, even after the caller leaves.
+        deadline = time.monotonic() + timeout
         writer.write(data)
-        await writer.drain()
+        try:
+            await asyncio.wait_for(writer.drain(), timeout=deadline - time.monotonic())
+        except asyncio.TimeoutError:
+            # close() alone would keep trying to flush a partial request indefinitely.
+            writer.transport.abort()
+            return None
 
         # Read the response: the add-in sends raw UTF-8 JSON with no delimiter.
         # Several objects may share one read (e.g. a late reply followed by
@@ -275,7 +316,6 @@ class RevitClient:
         # Loop to skip stale responses whose id doesn't match request_id. The
         # deadline is checked before every read, and scanning a read costs
         # time in proportion to its size, so a long reply cannot outlast it.
-        deadline = time.monotonic() + timeout
         frames = _Framer()
         while True:
             try:
