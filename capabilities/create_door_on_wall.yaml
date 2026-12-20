@@ -4,7 +4,9 @@ display_name: Place Door Along Wall
 description: >-
   Place one door in a basic wall at a given distance along its straight or circular location curve.
   Use a loaded type name or Family: Type. The wall's base level is used unless another level is given.
-  The bottom and head of the opening must fit within the host wall. Set flip to reverse facing.
+  The bottom and head of the opening must fit within the host wall's height, read from its base level,
+  base offset and unconnected height; when the wall does not report those, the height is not checked.
+  Set flip to reverse facing. The model regenerates once after placement.
   Dimensions and the returned instance coordinates are in mm.
 version: "1.0.0"
 revit_versions: ["2021", "2023", "2024", "2025", "2026", "2027"]
@@ -95,15 +97,26 @@ code_template: |
   if (sill < 0)
       throw new InvalidOperationException("REFUSED: Give a non-negative sill height.");
   double bottom = level.ProjectElevation + sill;
-  BoundingBoxXYZ wallBox = wall.get_BoundingBox(null);
-  if (wallBox == null)
-      throw new InvalidOperationException("REFUSED: Cannot verify the requested door elevation on the host wall.");
-  if (bottom < wallBox.Min.Z - tolerance)
-      throw new InvalidOperationException("REFUSED: The wall bottom is " + toMm(wallBox.Min.Z - level.ProjectElevation)
+  // The wall's height range from its parameters: the elevation of its base level (ProjectElevation, in
+  // model coordinates) plus its base offset, up by its unconnected height (Revit keeps that at the
+  // wall's height when a top level constrains it). A parameter that is missing or has no value leaves
+  // the range unknown, and the height checks against the wall are skipped.
+  Parameter wallBaseLevel = wall.get_Parameter(BuiltInParameter.WALL_BASE_CONSTRAINT);
+  Parameter wallBaseOffset = wall.get_Parameter(BuiltInParameter.WALL_BASE_OFFSET);
+  Parameter wallHeight = wall.get_Parameter(BuiltInParameter.WALL_USER_HEIGHT_PARAM);
+  Level baseLevel = wallBaseLevel != null && wallBaseLevel.HasValue && wallBaseLevel.StorageType == StorageType.ElementId
+      ? document.GetElement(wallBaseLevel.AsElementId()) as Level : null;
+  bool rangeKnown = baseLevel != null
+      && wallBaseOffset != null && wallBaseOffset.HasValue && wallBaseOffset.StorageType == StorageType.Double
+      && wallHeight != null && wallHeight.HasValue && wallHeight.StorageType == StorageType.Double;
+  double wallBottom = rangeKnown ? baseLevel.ProjectElevation + wallBaseOffset.AsDouble() : 0;
+  double wallTop = rangeKnown ? wallBottom + wallHeight.AsDouble() : 0;
+  if (rangeKnown && bottom < wallBottom - tolerance)
+      throw new InvalidOperationException("REFUSED: The wall bottom is " + toMm(wallBottom - level.ProjectElevation)
           + " mm above the placement level. Set sill_height at least this high.");
-  if (bottom >= wallBox.Max.Z - tolerance)
+  if (rangeKnown && bottom >= wallTop - tolerance)
       throw new InvalidOperationException("REFUSED: The requested door elevation is at or above the wall top. Wall bottom minus placement level: "
-          + toMm(wallBox.Min.Z - level.ProjectElevation) + " mm.");
+          + toMm(wallBottom - level.ProjectElevation) + " mm.");
   double DoorHeight(Element element)
   {
       foreach (var key in new[] { BuiltInParameter.DOOR_HEIGHT, BuiltInParameter.FAMILY_HEIGHT_PARAM })
@@ -115,7 +128,8 @@ code_template: |
       return 0;
   }
 
-  // 4. Place it and check that the wall hosts it.
+  // 4. Regenerate once after placement. Type activation costs one more regeneration,
+  // as do the sill and flip together if either changes the door.
   if (!symbol.IsActive)
   {
       symbol.Activate();
@@ -127,37 +141,44 @@ code_template: |
       Autodesk.Revit.DB.Structure.StructuralType.NonStructural);
   if (door == null)
       throw new InvalidOperationException("Revit returned no door; nothing was created.");
+  // On Revit 2026 the location point and the head height of a new instance are not valid until the
+  // document regenerates (a door placed at x 1500 read back as 0): regenerate once before any readback.
   document.Regenerate();
   if (door.Host == null || !door.Host.Id.Equals(wall.Id))
       throw new InvalidOperationException("Revit did not place the door in wall " + wallText + "; nothing was created.");
 
-  // Hosted door families can clamp a requested sill to their instance default.
+  // Hosted door families can clamp a requested sill to their instance default: it is read back after
+  // the regeneration below.
+  const double readbackTolerance = 1e-6; // feet
+  Parameter sillParameter = null;
+  bool changed = false;
   if (sill != 0)
   {
-      Parameter p = door.get_Parameter(BuiltInParameter.INSTANCE_SILL_HEIGHT_PARAM);
-      if (p == null || p.StorageType != StorageType.Double)
+      sillParameter = door.get_Parameter(BuiltInParameter.INSTANCE_SILL_HEIGHT_PARAM);
+      if (sillParameter == null || sillParameter.StorageType != StorageType.Double)
           throw new InvalidOperationException("REFUSED: This door family does not support a sill height.");
-      const double readbackTolerance = 1e-6; // feet
-      if (!p.HasValue || Math.Abs(p.AsDouble() - sill) > readbackTolerance)
+      if (!sillParameter.HasValue || Math.Abs(sillParameter.AsDouble() - sill) > readbackTolerance)
       {
-          if (p.IsReadOnly || !p.Set(sill))
+          if (sillParameter.IsReadOnly || !sillParameter.Set(sill))
               throw new InvalidOperationException("REFUSED: The requested door sill cannot be set.");
-          document.Regenerate();
-          if (!p.HasValue || Math.Abs(p.AsDouble() - sill) > readbackTolerance)
-              throw new InvalidOperationException("REFUSED: The door did not keep the requested sill height.");
+          changed = true;
       }
   }
   if (bool.Parse("{flip}"))
   {
       if (!door.CanFlipFacing || !door.flipFacing())
           throw new InvalidOperationException("REFUSED: This family cannot flip its facing direction.");
-      document.Regenerate();
+      changed = true;
   }
+  if (changed)
+      document.Regenerate();
+  if (sillParameter != null && (!sillParameter.HasValue || Math.Abs(sillParameter.AsDouble() - sill) > readbackTolerance))
+      throw new InvalidOperationException("REFUSED: The door did not keep the requested sill height.");
   XYZ placed = (door.Location as LocationPoint)?.Point;
   if (placed == null)
       throw new InvalidOperationException("REFUSED: Cannot verify the placed door's location.");
   // Head height is relative to the placement level. Some families expose only their
-  // instance or type height; measure that height from the regenerated insertion point.
+  // instance or type height; measure that height from the instance's insertion point.
   Parameter headParameter = door.get_Parameter(BuiltInParameter.INSTANCE_HEAD_HEIGHT_PARAM);
   double head;
   if (headParameter != null && headParameter.HasValue && headParameter.StorageType == StorageType.Double)
@@ -174,7 +195,7 @@ code_template: |
           throw new InvalidOperationException("REFUSED: Cannot verify the opening height of this door family.");
       head = placed.Z + height;
   }
-  if (placed.Z < wallBox.Min.Z - tolerance || placed.Z >= wallBox.Max.Z - tolerance || head > wallBox.Max.Z + tolerance)
+  if (rangeKnown && (placed.Z < wallBottom - tolerance || placed.Z >= wallTop - tolerance || head > wallTop + tolerance))
       throw new InvalidOperationException("REFUSED: The door opening extends outside the height of wall " + wallText + ".");
   return new
   {

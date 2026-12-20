@@ -422,6 +422,48 @@ def test_a_connection_that_never_opens_consumes_nothing(host, monkeypatch, exc):
     assert host["ledger"].recent() == [] and client.sends == 0
 
 
+# -- B3: a probe that outlives its budget does not disturb what follows ---------------------------
+
+def test_a_snapshot_that_outlives_its_budget_leaves_the_run_its_own_replies(host, monkeypatch):
+    """Revit runs one request at a time and the precondition snapshot takes longer than its budget.
+    The run goes on with the warning as before; the snapshot's exchange finishes on its connection,
+    the document probe (budget ended while it waited) is never sent, and the validator's read and the
+    pack are written after the snapshot's reply, each getting its own."""
+    import revit_bridge.execution as execution
+
+    monkeypatch.setattr(execution, "PRECONDITION_SNAPSHOT_TIMEOUT", 0.2)
+    counting = counting_handler(1, 2)
+
+    def handler(request):
+        reply = counting(request)
+        if "CategoryNames" in request["params"].get("code", ""):
+            return [0.5, reply]                                     # the snapshot outlives its budget
+        return reply
+
+    async def go():
+        async with FakeRevit(handler, serial=True) as fake:
+            client = RevitClient(host="127.0.0.1", port=fake.port, timeout=2)
+            try:
+                result = await run_pack(client=client, name="create_wall", params=dict(WALL),
+                                        token=wall_token(host["gate"]), host="web", **host)
+                return result, fake
+            finally:
+                await client.disconnect()
+
+    result, fake = asyncio.run(go())
+    assert result.success is True and result.result == {"Status": "Created", "ElementId": 4242}
+    assert "preconditions skipped: snapshot timed out (0.2 s)" in result.warnings
+    assert "document: probe timed out" in result.warnings
+    codes = {r["id"]: r["params"]["code"] for r in fake.requests}
+    kinds = ["snapshot" if "CategoryNames" in code else "count" if "GetElementCount" in code
+             else "probe" if code == execution.DOCUMENT_PROBE else "pack" for code in codes.values()]
+    assert kinds == ["snapshot", "count", "pack", "count"]
+    order = [(kind, codes[rid] is next(iter(codes.values()))) for kind, rid, _ in fake.events[:3]]
+    assert order == [("request", True), ("reply", True), ("request", False)]
+    assert fake.connections == 1
+    assert host["store"].load("create_wall").execution_count == 1
+
+
 # -- A2: a pack's failure_count counts only evidence about the pack -------------------------------
 
 def test_a_revit_that_cannot_be_reached_never_locks_the_pack(host):

@@ -230,10 +230,19 @@ def test_refusals_carry_the_marker_and_failures_do_not(name):
     assert '"REFUSED: "' in "\n".join(code.split("\n")[:4]), name
 
 
+# The one catch that is not a rethrow: set_parameter skips a built-in member LabelUtils has no English
+# label for (API docs: GetLabelFor throws InvalidOperationException then) and goes on with the next one.
+LABEL_LOOKUP = ("try\n    {\n        label = LabelUtils.GetLabelFor(member, LanguageType.English_USA);\n    }\n"
+                "    catch (Autodesk.Revit.Exceptions.InvalidOperationException)\n    {\n        label = null;\n    }")
+
+
 @pytest.mark.parametrize("name", NAMES)
 def test_no_catch_swallows_an_error(name):
     """Only Revit's own refusals of designer input are caught, and each is thrown on as a refusal."""
     code = code_of(name)
+    if name == "set_parameter":
+        assert code.count(LABEL_LOOKUP) == 1
+        code = code.replace(LABEL_LOOKUP, "label = LabelUtils.GetLabelFor(member, LanguageType.English_USA);")
     for caught in re.findall(r"\bcatch\s*\(([^)]*)\)", code):
         assert caught.split()[0] in CAUGHT, (name, caught)
     for body in blocks_after(code, "catch"):
@@ -252,7 +261,7 @@ def test_no_catch_swallows_an_error(name):
     ("set_parameter", "step.Item2.Set(", ["ArgumentException", "InvalidOperationException"]),
 ])
 def test_revit_refusing_the_designers_input_is_a_refusal(name, call, caught):
-    code = code_of(name)
+    code = code_of(name).replace(LABEL_LOOKUP, "")                 # set_parameter's label lookup, see above
     tries = [m.end() for m in re.finditer(r"\btry\s*\n\s*\{", code)]
     assert len(tries) == 1, name
     after = code[tries[0]:]
@@ -456,7 +465,7 @@ def test_move_asks_for_every_distance():
 
 def test_a_window_sill_at_or_above_the_wall_top_is_refused_without_the_type_height():
     code = code_of("create_window")
-    assert "if (wallBox != null && bottom >= wallBox.Max.Z - tolerance)" in code
+    assert "if (rangeKnown && bottom >= wallTop - tolerance)" in code
 
 
 @pytest.mark.parametrize("name", QUERIES)
@@ -594,9 +603,9 @@ def test_point_and_distance_placement_have_separate_required_inputs(store, eleme
 def test_requested_door_elevation_must_be_within_host_wall_before_placement(tool):
     code = code_of(tool)
     creation = code.index("NewFamilyInstance(")
-    assert code.index("bottom < wallBox.Min.Z - tolerance") < creation
-    assert code.index("bottom >= wallBox.Max.Z - tolerance") < creation
-    assert "toMm(wallBox.Min.Z - level.ProjectElevation)" in code
+    assert code.index("bottom < wallBottom - tolerance") < creation
+    assert code.index("bottom >= wallTop - tolerance") < creation
+    assert "toMm(wallBottom - level.ProjectElevation)" in code
 
 
 def test_a_refusal_is_refused_not_failed_and_leaves_the_counters_alone(tmp_path):

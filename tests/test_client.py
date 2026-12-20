@@ -5,6 +5,8 @@ import asyncio
 import json
 import time
 
+import pytest
+
 from revit_bridge.revit.client import RevitClient
 from revit_bridge.revit.pool import RevitClientPool
 from revit_bridge.revit.settings import RevitSettings
@@ -252,9 +254,10 @@ def test_a_timed_out_request_cannot_leave_half_a_reply_in_front_of_the_next_one(
     assert fresh.success is True and fresh.result == {"message": "fresh"}
 
 
-def test_a_caller_s_own_timeout_drops_the_connection_too():
-    """discover() and the execution probes wrap calls in asyncio.wait_for: the abandoned request
-    leaves the stream in an unknown state, so the connection goes with it."""
+def test_a_request_whose_caller_stopped_waiting_and_that_never_gets_a_reply_ends_at_its_own_timeout():
+    """discover() and the execution probes wrap calls in asyncio.wait_for. The exchange the caller
+    gave up on goes on until its own timeout; with no reply by then the connection goes with it,
+    and the next request opens a new one."""
     answered = []
 
     def handler(request):
@@ -265,21 +268,105 @@ def test_a_caller_s_own_timeout_drops_the_connection_too():
 
     async def scenario():
         async with FakeRevit(handler) as server:
-            client = RevitClient(settings=_settings(server))
+            client = RevitClient(settings=_settings(server, timeout=0.5))
             try:
-                try:
+                with pytest.raises(asyncio.TimeoutError):
                     await asyncio.wait_for(client.send_command("say_hello"), timeout=0.2)
-                    raise AssertionError("must time out")
-                except asyncio.TimeoutError:
-                    pass
-                dropped = client.connected is False
+                in_flight = client.connected                       # the exchange still has it
                 again = await client.send_command("say_hello")
-                return dropped, again, server.connections
+                return in_flight, again, server.connections
             finally:
                 await client.disconnect()
 
-    dropped, again, connections = asyncio.run(scenario())
-    assert dropped is True and again.success is True and connections == 2
+    in_flight, again, connections = asyncio.run(scenario())
+    assert in_flight is True and again.success is True and connections == 2
+
+
+# -- B3: a timed-out probe does not disturb the next request ---------------------------------------
+
+def test_an_abandoned_request_finishes_on_its_connection_before_the_next_one_is_written():
+    """The caller's budget ends while Revit is still running the read. The exchange goes on, takes
+    the late reply off the connection, and only then is the next request written - on the same
+    connection, so it can only read its own reply."""
+    def handler(request):
+        if request["method"] == "slow":
+            return [0.4, FakeRevit.ok(request["id"], "late reply")]
+        return FakeRevit.ok(request["id"], "own reply")
+
+    async def scenario():
+        async with FakeRevit(handler) as server:
+            client = RevitClient(settings=_settings(server))
+            try:
+                with pytest.raises(asyncio.TimeoutError):
+                    await asyncio.wait_for(client.send_command("slow"), timeout=0.1)
+                kept = client.connected
+                after = await client.send_command("next")
+                return kept, after, server
+            finally:
+                await client.disconnect()
+
+    kept, after, server = asyncio.run(scenario())
+    assert kept is True
+    assert after.success is True and after.result == "own reply"
+    assert server.connections == 1
+    methods = {r["id"]: r["method"] for r in server.requests}
+    assert [(kind, methods[rid]) for kind, rid, _ in server.events] == [
+        ("request", "slow"), ("reply", "slow"), ("request", "next"), ("reply", "next")]
+
+
+def test_the_next_request_gets_its_whole_timeout_for_its_own_work_on_a_revit_that_runs_one_at_a_time():
+    """Revit runs one request at a time. The client used to drop the abandoned probe's connection and
+    send the next request at once on a new one: it waited in Revit behind the probe and its own
+    timeout ran out there (the next probe failed). Now it is written when the probe has ended."""
+    def handler(request):
+        if request["method"] == "slow":
+            return [0.4, FakeRevit.ok(request["id"], "late reply")]
+        return [0.3, FakeRevit.ok(request["id"], "own reply")]
+
+    async def scenario():
+        async with FakeRevit(handler, serial=True) as server:
+            client = RevitClient(settings=_settings(server, timeout=0.5))
+            try:
+                with pytest.raises(asyncio.TimeoutError):
+                    await asyncio.wait_for(client.send_command("slow"), timeout=0.1)
+                after = await client.send_command("next")         # 0.3 s of work, 0.5 s timeout
+                return after, server.connections
+            finally:
+                await client.disconnect()
+
+    after, connections = asyncio.run(scenario())
+    assert after.success is True and after.result == "own reply", after.error
+    assert connections == 1
+
+
+def test_a_request_with_its_own_budget_behind_an_abandoned_one_is_never_sent():
+    """A second probe with a budget waits for the first within that budget; when the budget ends
+    first it times out without having sent anything, so Revit gets no second read nobody waits for."""
+    def handler(request):
+        if request["method"] == "slow":
+            return [0.5, FakeRevit.ok(request["id"], "late reply")]
+        return FakeRevit.ok(request["id"], "own reply")
+
+    async def scenario():
+        async with FakeRevit(handler, serial=True) as server:
+            client = RevitClient(settings=_settings(server))
+            try:
+                with pytest.raises(asyncio.TimeoutError):
+                    await asyncio.wait_for(client.send_command("slow"), timeout=0.1)
+                started = time.monotonic()
+                with pytest.raises(asyncio.TimeoutError):
+                    await asyncio.wait_for(client.send_command("probe"), timeout=0.1)
+                waited = time.monotonic() - started
+                sent_meanwhile = [r["method"] for r in server.requests]
+                after = await client.send_command("after")
+                return waited, sent_meanwhile, after, server.connections
+            finally:
+                await client.disconnect()
+
+    waited, sent_meanwhile, after, connections = asyncio.run(scenario())
+    assert waited < 0.3                                            # no longer than its own budget
+    assert sent_meanwhile == ["slow"]
+    assert after.success is True and after.result == "own reply" and connections == 1
 
 
 def _pieces(data: bytes, size: int) -> list[bytes]:

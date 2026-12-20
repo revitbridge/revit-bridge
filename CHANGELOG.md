@@ -6,6 +6,19 @@ All notable changes to `revit-bridge` are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `set_parameter` finds a built-in parameter by its English name (`Mark`, `Comments`) on a Revit
+  whose UI is in another language. A name that matches nothing is refused with up to 20 writable
+  parameters of the element, each as its shown name and identifier.
+- The door and window packs read the host wall's height from its base level, base offset and
+  unconnected height instead of its bounding box. A wall that does not report them is no longer
+  refused; the height check is skipped. The packs regenerate the model once after placement
+  so the instance location and head height are available for readback.
+- A request whose caller stopped waiting, such as a probe past its 5 s budget, now finishes on its
+  connection before the next request is sent. The next request no longer queues in Revit behind it
+  while its own timeout runs, and a probe whose budget ends while it waits sends nothing.
+
 ## [0.15.1] - 2026-12-16
 
 ### Changed
