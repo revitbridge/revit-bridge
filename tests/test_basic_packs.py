@@ -432,9 +432,39 @@ def test_selection_tools_refuse_what_would_reach_beyond_the_selection():
             assert f"if ({check})" in code, (name, check)
 
 
+@pytest.mark.parametrize("name", ["create_column", "create_structural_column", "move_elements"])
+def test_column_height_and_move_readback_do_not_use_bounding_boxes(name):
+    assert "BoundingBox" not in (ROOT / f"{name}.yaml").read_text(encoding="ascii")
+
+
+@pytest.mark.parametrize("name", ["create_column", "create_structural_column"])
+def test_column_height_falls_back_only_to_a_positive_instance_length(name):
+    code = code_of(name)
+    fallback = code.index("if (!height.HasValue)")
+    assert code.index("actualTop?.ProjectElevation + actualTopOffset") < fallback
+    length = code.index("BuiltInParameter.INSTANCE_LENGTH_PARAM", fallback)
+    guard = code.index("length != null && length.HasValue && length.StorageType == StorageType.Double", length)
+    read = code.index("length.AsDouble()", guard)
+    assert read < code.index("if (value > 0) height = value;") < code.index("HeightMm = Mm(height)")
+
+
+def test_move_reports_ids_without_a_position_and_keeps_them_in_the_move():
+    data = data_for("move_elements")
+    code = data["code_template"]
+    check = code.index("if (position != null && !XYZ.IsWithinLengthLimits(position + vector))")
+    move = code.index("ElementTransformUtils.MoveElements(document, selected, vector)")
+    assert "has no position" not in code
+    assert check < code.index("before[id] = position;") < move
+    after = code.index("XYZ after = start == null ? null : PositionOf(element);", move)
+    report = code.index("positionNotReadBackIds.Add(idOf(id));", after)
+    assert report < code.index("continue;", report) < code.index("XYZ shift = after - start;")
+    assert "ElementIds = selected.Select(idOf).ToList()" in code and "Count = selected.Count" in code
+    assert "PositionNotReadBackIds = positionNotReadBackIds" in code
+    assert "PositionNotReadBackIds" in data["description"]
+
+
 def test_move_refuses_grids_before_looking_for_a_position():
-    """A grid has neither a location point nor a location line (seen on Revit 2026): the pack has no
-    verified way to move one, so a grid in the selection is refused by name, not as 'no position'."""
+    """Grids remain explicitly excluded even though other elements can move without a position."""
     data = data_for("move_elements")
     code = data["code_template"]
     grid = code.index("if (element is Grid)")

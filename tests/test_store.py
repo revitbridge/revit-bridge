@@ -553,6 +553,8 @@ CODE_CHANGED_SINCE_0_11_1 = {
     "set_parameter",                                   # English names on any UI language
     "create_door", "create_door_on_wall",              # wall height from parameters, fewer regenerations
     "create_window", "create_window_on_wall",
+    "create_column", "create_structural_column",       # height from constraints or instance length
+    "move_elements",                                  # position from a location point or curve only
 }
 
 

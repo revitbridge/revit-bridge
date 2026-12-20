@@ -44,6 +44,8 @@ Each rule below was written after a review of a real add-in branch found the def
 
 ## 6. Geometry and recognition: edges, not diagonals
 
+- Use bounding boxes only for multi-discipline clash coordination, coordinate transforms and view tools that select by box or set view extents. Elsewhere verify the element from its own constraints, offsets, host and location point or curve. Skip collision checks for ordinary placement and edits.
+- Regenerate once after placing hosted instances and before reading them back, never once per step. In Revit 2026 a new hosted `FamilyInstance` has a valid `Host` immediately, but its location point and head height are reliable only after `document.Regenerate()`. A door placed at X = 1500 mm read back as X = 0 before regeneration.
 - A rectangle is four edges: adjacent edges orthogonal, opposite edges equal. Its direction is an edge direction, never the diagonal angle; rotated columns once all came out wrong.
 - "Straight profile" is decided on the outer loop only. Inner loops (openings, sleeve cut-outs) do not count; one round hole once disqualified a whole wall face.
 - Tolerances are named constants with their source (`ShortCurveTolerance` about 0.78 mm, `1e-9` ft), not scattered literals.
@@ -103,6 +105,7 @@ An obfuscated release keeps public types and members and does not rename propert
 - [ ] No silent catch; Escape returns `Cancelled`; one dialog per error, `message` left empty when you showed it
 - [ ] Every failure path inside a transaction rolls back; no product leaves no types behind
 - [ ] `HasValue`, `TryGetValue` and `Set` return values checked
+- [ ] Bounding boxes limited to clash coordination, transforms and box or view extent tools. Other checks use the element's own data, with one regeneration before hosted placement readbacks
 - [ ] External data read per item; units explicit
 - [ ] No new string reflection; XAML-referenced types public
 - [ ] New files without BOM; no unrelated formatting; changes within scope
