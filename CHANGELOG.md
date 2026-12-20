@@ -6,6 +6,8 @@ All notable changes to `revit-bridge` are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.15.2] - 2026-12-19
+
 ### Fixed
 
 - `set_parameter` finds a built-in parameter by its English name (`Mark`, `Comments`) on a Revit
