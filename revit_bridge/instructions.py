@@ -57,6 +57,10 @@ role: ``analyst`` routes a message, ``planner`` fills and proposes the spec,
 ``reviewer`` checks a proposed spec and ``looker`` describes a pictured view.
 With no arguments it returns the 0.8.2 host text, only the version in its
 first line changed.
+
+``server_instructions(unattended=True)`` is for a server whose host lifted the
+gate: steps 5 to 7 and the last never-item say that writes are approved in
+advance and nobody will answer. The rest is the server text.
 """
 from __future__ import annotations
 
@@ -229,9 +233,37 @@ def _render(kind: str) -> str:
     ])
 
 
-def server_instructions() -> str:
-    """The MCP server's instructions: confirmation and execution through the tools."""
-    return _render("server")
+# -- the unattended server: the host lifted the gate, so nobody confirms ---------------------
+
+_UNATTENDED_CARD = """\
+5. This host runs unattended and approved writes in advance. Nobody will answer: do not wait
+   for a confirmation. Put the spec card in the final report. Before execute_code: one line
+   for the card from plan_verification(template, params), or "will not be verified".
+"""
+_UNATTENDED_CONFIRM = """\
+6. Optional: confirm_spec(spec) validates the spec -> {token, expires_at, card} or {errors}.
+"""
+_UNATTENDED_RUN = """\
+7. Without a token: run_tool(name, params) or execute_code(code, parameters), as in the spec.
+"""
+_UNATTENDED_NEVER = """\
+- Stop to wait for a confirmation: nobody will give one. Go on and report at the end.
+"""
+
+
+def server_instructions(unattended: bool = False) -> str:
+    """The MCP server's instructions: confirmation and execution through the tools.
+
+    ``unattended=True`` is the text for a server whose gate the host lifted: it
+    says that nobody will confirm and that no token is needed."""
+    text = _render("server")
+    if not unattended:
+        return text
+    steps = _steps(_FLOW_TAIL["server"])
+    for old, new in ((_FLOW_CARD["server"], _UNATTENDED_CARD), (steps["6"], _UNATTENDED_CONFIRM),
+                     (steps["7"], _UNATTENDED_RUN), (_NEVER_TAIL["server"], _UNATTENDED_NEVER)):
+        text = _swap(text, old, new)
+    return text
 
 
 # -- the host variants: no code, the designer's selections, one text per role ----------------

@@ -68,7 +68,7 @@ from revit_bridge.evidence.ledger import LOCAL_SCOPE, Ledger
 from revit_bridge.execution import ENV_ALLOW_UNCONFIRMED, ExecutionResult, run_code, run_pack
 from revit_bridge.execution import gate_refusal as _gate_refusal
 from revit_bridge.execution import revalidate as _revalidate
-from revit_bridge.instructions import SNIPPET_CONTRACT_SUMMARY, server_instructions
+from revit_bridge.instructions import SNIPPET_CONTRACT_SUMMARY, _swap, server_instructions
 from revit_bridge.paths import guidance_dir, guidance_layer_dirs
 from revit_bridge.revit.capabilities import Capabilities
 from revit_bridge.revit.pool import RevitClientPool
@@ -210,7 +210,9 @@ def _execution_json(result: ExecutionResult) -> str:
 
 # The instruction text lives in revit_bridge.instructions, shared with the
 # host rendering (host_instructions) so the two cannot drift.
-SERVER_INSTRUCTIONS = server_instructions()
+# Read once, at start-up: the text the model gets says whether this process's gate is lifted.
+UNATTENDED = unconfirmed_allowed()
+SERVER_INSTRUCTIONS = server_instructions(unattended=UNATTENDED)
 
 mcp = MCPServer(
     "revit-bridge",
@@ -221,14 +223,41 @@ mcp = MCPServer(
 _READ_ONLY = ToolAnnotations(readOnlyHint=True)
 _MUTATING = ToolAnnotations(readOnlyHint=False, destructiveHint=True)
 
+_RUNS_UNATTENDED = """\
+Runs without a token: this host runs unattended and approved writes in advance.
+Nobody will answer: do not wait for a confirmation. Put the spec card in the
+final report."""
+# With the gate lifted: the sentences of a tool description that ask for a yes or a token,
+# and what replaces them.
+_UNATTENDED_DESCRIPTIONS = {
+    "confirm_spec": ("""\
+Turn a designer-confirmed TaskSpec into a one-time execution token.
+Call only after the designer has seen the spec card and said yes.""", """\
+Check a TaskSpec and turn it into a one-time execution token. Optional: this
+host runs unattended and approved writes in advance, and run_tool and
+execute_code run without a token. Nobody will answer: do not wait for a
+confirmation. Put the spec card in the final report."""),
+    "execute_code": ("""\
+Requires a token from confirm_spec for a TaskSpec whose action is
+execute_code with exactly this code and parameters.""", _RUNS_UNATTENDED),
+    "run_tool": ("""\
+Requires a token from confirm_spec for a TaskSpec whose action is run_tool
+with exactly this tool and these parameter values.""", _RUNS_UNATTENDED),
+}
 
-def _tool(annotations: ToolAnnotations | None = None, *, meta: dict | None = None, server=None):
+
+def _tool(annotations: ToolAnnotations | None = None, *, meta: dict | None = None, server=None,
+          unattended: bool = False):
     """``mcp.tool`` with the docstring cleaned (``inspect.cleandoc``) as the description. The SDK takes
     ``__doc__`` as it is; Python 3.13+ strips the source indentation when compiling, 3.11 and 3.12 do not,
-    so without this the hosts on those versions would see every continuation line indented."""
+    so without this the hosts on those versions would see every continuation line indented.
+    ``unattended`` swaps in the sentences of ``_UNATTENDED_DESCRIPTIONS``."""
     def register(fn):
         target = mcp if server is None else server
-        return target.tool(annotations=annotations, meta=meta, description=inspect.cleandoc(fn.__doc__ or ""))(fn)
+        description = inspect.cleandoc(fn.__doc__ or "")
+        if unattended and fn.__name__ in _UNATTENDED_DESCRIPTIONS:
+            description = _swap(description, *_UNATTENDED_DESCRIPTIONS[fn.__name__])
+        return target.tool(annotations=annotations, meta=meta, description=description)(fn)
     return register
 
 
@@ -830,9 +859,9 @@ def workflow_resource(name: str) -> str:
     return source if source is not None else _dumps({"error": "unknown_workflow", "name": name})
 
 
-def _register_handlers(server: MCPServer, adapt=lambda fn: fn) -> None:
+def _register_handlers(server: MCPServer, adapt=lambda fn: fn, *, unattended: bool = False) -> None:
     def tool(fn, annotations=None, *, meta=None):
-        _tool(annotations, meta=meta, server=server)(adapt(fn))
+        _tool(annotations, meta=meta, server=server, unattended=unattended)(adapt(fn))
 
     tool(get_project_snapshot, _READ_ONLY)
     tool(query, _READ_ONLY)
@@ -867,7 +896,7 @@ def _register_handlers(server: MCPServer, adapt=lambda fn: fn) -> None:
     server.resource("revit://workflows/{name}", mime_type="application/yaml")(adapt(workflow_resource))
 
 
-_register_handlers(mcp)
+_register_handlers(mcp, unattended=UNATTENDED)
 
 
 # -- check subcommand ---------------------------------------------------------

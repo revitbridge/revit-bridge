@@ -6,6 +6,14 @@ All notable changes to `revit-bridge` are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- With `REVIT_BRIDGE_ALLOW_UNCONFIRMED` set when the stdio server starts, the server
+  instructions and the descriptions of `confirm_spec`, `run_tool` and `execute_code` say so:
+  the host approved writes in advance, nobody will answer, no token is needed, and the spec
+  card goes in the final report. Without it every text is unchanged. The HTTP app always
+  requires a token and keeps the default text.
+
 ## [0.15.1] - 2026-12-16
 
 ### Changed

@@ -679,6 +679,101 @@ def test_web_chat_role_directs_the_designer_to_the_embedded_card(role):
             assert "Present them on the form and end the turn." in flat
 
 
+# -- the unattended server: REVIT_BRIDGE_ALLOW_UNCONFIRMED at start-up ----------------------
+
+# sha256 of the UTF-8 bytes at 0.15.1 (f018dc0): the texts of a server whose gate is on.
+SERVER_0_15_1_SHA256 = "8f4a65f6270bf5e63a7b4936ab02dbb907702c80db48114c7a8377ad467779c4"
+DESCRIPTIONS_0_15_1_SHA256 = {
+    "confirm_spec": "6f4eefe3832fa3020e8a78ad09529420d9261c8a1ea837ea96e2ba63d34b0669",
+    "execute_code": "a6582e8862928e86dd085d25e5aa54a68e7c40b4716767ccdc8d26ddb8a4ce5b",
+    "run_tool": "943071a75fa522f27e309f9096bfee418bfad3bc1328c4e63dc99690512ff4df",
+}
+
+# What a fresh process serves, on stdio and through the HTTP app.
+SERVED = """
+import asyncio, json
+from revit_bridge import mcp_app, mcp_server
+built, real = [], mcp_app.MCPServer
+def keep(*args, **kwargs):
+    built.append(real(*args, **kwargs))
+    return built[-1]
+mcp_app.MCPServer = keep
+mcp_app.build_asgi_app(None)
+print(json.dumps([{"instructions": s.instructions,
+                   "tools": {t.name: t.description for t in asyncio.run(s.list_tools())}}
+                  for s in (mcp_server.mcp, *built)]))
+"""
+
+
+def _served(flag: str | None) -> list[dict]:
+    import json
+    import os
+    import subprocess
+    import sys
+
+    env = {k: v for k, v in os.environ.items() if k != "REVIT_BRIDGE_ALLOW_UNCONFIRMED"}
+    if flag is not None:
+        env["REVIT_BRIDGE_ALLOW_UNCONFIRMED"] = flag
+    done = subprocess.run([sys.executable, "-c", SERVED], env=env, capture_output=True, text=True, timeout=120)
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout)
+
+
+def _assert_gated(served: dict) -> None:
+    import hashlib
+
+    def sha(text: str) -> str:
+        return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+    assert sha(served["instructions"]) == SERVER_0_15_1_SHA256
+    assert {name: sha(served["tools"][name]) for name in DESCRIPTIONS_0_15_1_SHA256} == DESCRIPTIONS_0_15_1_SHA256
+
+
+@pytest.mark.parametrize("flag", [None, "0"])
+def test_with_the_gate_on_every_text_is_the_0_15_1_text(flag):
+    stdio, http = _served(flag)
+    _assert_gated(stdio)
+    assert http == stdio
+
+
+def test_with_the_gate_lifted_the_texts_say_so_on_stdio_only():
+    gated = _served(None)[0]
+    stdio, http = _served("1")
+    assert http == gated                                    # a remote execution always needs a token
+    assert stdio["instructions"] == server_instructions(unattended=True)
+    changed = {name for name, text in stdio["tools"].items() if text != gated["tools"][name]}
+    assert stdio["tools"].keys() == gated["tools"].keys() and changed == set(DESCRIPTIONS_0_15_1_SHA256)
+    for name in changed:
+        flat = " ".join(stdio["tools"][name].split())
+        assert "said yes" not in flat and "Requires a token" not in flat, name
+        for phrase in ("this host runs unattended and approved writes in advance",
+                       "Nobody will answer: do not wait for a confirmation.", "without a token",
+                       "Put the spec card in the final report."):
+            assert phrase in flat, (name, phrase)
+    assert "Validates the spec" in stdio["tools"]["confirm_spec"]
+    assert f"Snippet contract: {_contract().summary}." in stdio["tools"]["execute_code"]
+    assert "Call get_tool_choices first" in stdio["tools"]["run_tool"]
+
+
+def test_the_unattended_rendering_waits_for_nobody_and_changes_nothing_else():
+    text, default = server_instructions(unattended=True), server_instructions()
+    flat = " ".join(text.split())
+    for absent in ("wait for an explicit yes", "without a token from confirm_spec", "token is one-time"):
+        assert absent in " ".join(default.split()) and absent not in flat, absent
+    for phrase in ("This host runs unattended and approved writes in advance. Nobody will answer: do not wait",
+                   "Put the spec card in the final report.", "6. Optional: confirm_spec(spec)",
+                   "7. Without a token: run_tool(name, params) or execute_code(code, parameters)",
+                   "- Stop to wait for a confirmation: nobody will give one. Go on and report at the end."):
+        assert phrase in flat, phrase
+    assert len(lines(text)) <= 60 and text.isascii()
+    assert [int(m) for m in re.findall(r"^(\d)\. ", text, flags=re.M)] == [1, 2, 3, 4, 5, 6, 7, 8]
+    # outside steps 5 to 7 and the last never-item it is the default text
+    for start, end in ((None, "\n5. "), ("\n8. ", "- Claim success"), ("\n## Notes", None)):
+        def cut(t):
+            return t[t.index(start) if start else 0:t.index(end) if end else len(t)]
+        assert cut(text) == cut(default), (start, end)
+
+
 def test_an_unknown_role_is_refused():
     with pytest.raises(ValueError, match="unknown role 'executor'"):
         host_instructions(role="executor")
