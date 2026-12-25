@@ -688,6 +688,11 @@ DESCRIPTIONS_0_15_1_SHA256 = {
     "execute_code": "a6582e8862928e86dd085d25e5aa54a68e7c40b4716767ccdc8d26ddb8a4ce5b",
     "run_tool": "943071a75fa522f27e309f9096bfee418bfad3bc1328c4e63dc99690512ff4df",
 }
+# Two more descriptions with an unattended variant, pinned at the same commit.
+OTHER_DESCRIPTIONS_0_15_1_SHA256 = {
+    "reconcile": "c284a085fe09d7a44b0fb5f094f1f61581363b8432cb2090229888606348d8c0",
+    "dry_run_code": "b44533956a0d5d717df7dfa33c70b6ad409bb1ee071ea45c8d24b8d67871ed7c",
+}
 
 # What a fresh process serves, on stdio and through the HTTP app.
 SERVED = """
@@ -726,7 +731,8 @@ def _assert_gated(served: dict) -> None:
         return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
     assert sha(served["instructions"]) == SERVER_0_15_1_SHA256
-    assert {name: sha(served["tools"][name]) for name in DESCRIPTIONS_0_15_1_SHA256} == DESCRIPTIONS_0_15_1_SHA256
+    pins = DESCRIPTIONS_0_15_1_SHA256 | OTHER_DESCRIPTIONS_0_15_1_SHA256
+    assert {name: sha(served["tools"][name]) for name in pins} == pins
 
 
 @pytest.mark.parametrize("flag", [None, "0"])
@@ -742,14 +748,21 @@ def test_with_the_gate_lifted_the_texts_say_so_on_stdio_only():
     assert http == gated                                    # a remote execution always needs a token
     assert stdio["instructions"] == server_instructions(unattended=True)
     changed = {name for name, text in stdio["tools"].items() if text != gated["tools"][name]}
-    assert stdio["tools"].keys() == gated["tools"].keys() and changed == set(DESCRIPTIONS_0_15_1_SHA256)
-    for name in changed:
+    assert stdio["tools"].keys() == gated["tools"].keys()
+    assert changed == set(DESCRIPTIONS_0_15_1_SHA256) | set(OTHER_DESCRIPTIONS_0_15_1_SHA256)
+    for name in DESCRIPTIONS_0_15_1_SHA256:
         flat = " ".join(stdio["tools"][name].split())
         assert "said yes" not in flat and "Requires a token" not in flat, name
         for phrase in ("this host runs unattended and approved writes in advance",
                        "Nobody will answer: do not wait for a confirmation.", "without a token",
                        "Put the spec card in the final report."):
             assert phrase in flat, (name, phrase)
+    for name, text in (("instructions", stdio["instructions"]), *stdio["tools"].items()):
+        flat = " ".join(text.split())
+        assert "must confirm" not in flat and "to confirm" not in flat, name
+    assert ("readings to decide by the task's own rules and list in the final report (units, range words), "
+            "a stale snapshot.") in " ".join(stdio["tools"]["reconcile"].split())
+    assert "before delivering it or before the real run." in " ".join(stdio["tools"]["dry_run_code"].split())
     assert "Validates the spec" in stdio["tools"]["confirm_spec"]
     assert f"Snippet contract: {_contract().summary}." in stdio["tools"]["execute_code"]
     assert "Call get_tool_choices first" in stdio["tools"]["run_tool"]
@@ -760,11 +773,13 @@ def test_the_unattended_rendering_waits_for_nobody_and_changes_nothing_else():
     flat = " ".join(text.split())
     for absent in ("wait for an explicit yes", "without a token from confirm_spec", "token is one-time",
                    "Ask the designer", "get it confirmed", "run it with the token", "confirm again", "then ask",
-                   "it is a question", "pause only"):
+                   "it is a question", "pause only", "must confirm", "to confirm"):
         assert absent in " ".join(default.split()) and absent not in flat, absent
     for phrase in ("This host runs unattended and approved writes in advance. Nobody will answer: do not wait",
                    "check it, run it, and report what the validator found.",
                    "Decide each open point by the task's own rules and list every such decision in the final report.",
+                   "units and range words (decide by the task's rules, report).",
+                   "is an interpretation: decide it by the task's rules, list it in the final report.",
                    "then check_code and run again.", "coordinate: query, decide by the task's rules, report it.",
                    '"probably": decide by the task\'s rules and report it.',
                    "Put the spec card in the final report.", "6. Optional: confirm_spec(spec)",
@@ -774,8 +789,10 @@ def test_the_unattended_rendering_waits_for_nobody_and_changes_nothing_else():
     assert len(lines(text)) <= 60 and text.isascii()
     assert [int(m) for m in re.findall(r"^(\d)\. ", text, flags=re.M)] == [1, 2, 3, 4, 5, 6, 7, 8]
     # the other steps and sections are the default text
-    for start, end in (("## Flow", "   the real options"), ("   An answer is source", "\n5. "),
-                       ("\n8. ", "   If `hint` names"), ("   After execute_code: verify", "- Guess a level"),
+    for start, end in (("## Flow", "   the real options"), ("   An answer is source", " values that do"),
+                       ("   Repeat until `ready`", "\n5. "),
+                       ("\n8. ", "   If `hint` names"), ("   After execute_code: verify", " or a range"),
+                       ("\n## Never", " a level, type"),
                        ("- Claim success", "- Stop to wait"), ("\n## Notes", None)):
         def cut(t):
             stop = end if end is None or end in t else "- Call run_tool"      # the last never-item

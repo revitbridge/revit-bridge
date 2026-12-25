@@ -227,9 +227,17 @@ _RUNS_UNATTENDED = """\
 Runs without a token: this host runs unattended and approved writes in advance.
 Nobody will answer: do not wait for a confirmation. Put the spec card in the
 final report."""
-# With the gate lifted: the sentences of a tool description that ask for a yes or a token,
+# With the gate lifted: the sentences of a tool description that ask for a yes, a confirmation or a token,
 # and what replaces them.
 _UNATTENDED_DESCRIPTIONS = {
+    "reconcile": ("""\
+readings the
+designer must confirm (units, range words), a stale snapshot. Pass the
+""", """\
+readings to
+decide by the task's own rules and list in the final report (units, range
+words), a stale snapshot. Pass the
+"""),
     "confirm_spec": ("""\
 Turn a designer-confirmed TaskSpec into a one-time execution token.
 Call only after the designer has seen the spec card and said yes.""", """\
@@ -243,6 +251,10 @@ execute_code with exactly this code and parameters.""", _RUNS_UNATTENDED),
     "run_tool": ("""\
 Requires a token from confirm_spec for a TaskSpec whose action is run_tool
 with exactly this tool and these parameter values.""", _RUNS_UNATTENDED),
+    "dry_run_code": ("""\
+before asking the designer to
+confirm the real run.""", """\
+before the real run."""),
 }
 
 

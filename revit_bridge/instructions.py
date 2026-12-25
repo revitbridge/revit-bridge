@@ -60,8 +60,9 @@ first line changed.
 
 ``server_instructions(unattended=True)`` is for a server whose host lifted the
 gate: writes are approved in advance and nobody will answer. The intro, steps 3
-and 5 to 8 and the never-list neither wait for a yes nor need a token; an open
-point is decided by the task's own rules and reported. The rest is the server text.
+to 8, the TaskSpec section and the never-list neither wait for a yes nor need a
+token; an open point is decided by the task's own rules and reported. The rest is
+the server text.
 """
 from __future__ import annotations
 
@@ -237,7 +238,7 @@ def _render(kind: str) -> str:
 # -- the unattended server: the host lifted the gate, so nobody confirms ---------------------
 
 _UNATTENDED_CLOSING = "check\nit, run it, and report what the validator found."
-# Old and new lines of step 3, step 8 and the never-list, each pair with the same number of lines.
+# Old and new lines of steps 3, 4 and 8, the TaskSpec section and the never-list, each pair with the same number of lines.
 _UNATTENDED_LINES = (
     ("""\
    the real options (levels, types). Ask the designer all of them in one round.
@@ -245,6 +246,20 @@ _UNATTENDED_LINES = (
 """, """\
    the real options (levels, types). Decide each open point by the task's own rules and
    list every such decision in the final report. `model_fact`: query first.
+"""),
+    ("""\
+values that do
+   not exist, ambiguous names, units and range words to confirm, stale snapshot.
+""", """\
+values that do not exist,
+   ambiguous names, stale snapshot, units and range words (decide by the task's rules, report).
+"""),
+    ("""\
+or a range
+word such as "on F2", is an interpretation the designer must confirm.
+""", """\
+or a range word such as
+"on F2", is an interpretation: decide it by the task's rules, list it in the final report.
 """),
     ("then check_code and confirm again.", "then check_code and run again."),
     ("coordinate: query, then ask.", "coordinate: query, decide by the task's rules, report it."),

@@ -1,5 +1,5 @@
 {
-  "description": "Confirmation gate: execute_code and run_tool are denied unless they carry a token from confirm_spec.",
+  "description": "Confirmation gate: execute_code and run_tool are denied unless they carry a token from confirm_spec or REVIT_BRIDGE_ALLOW_UNCONFIRMED is set in the environment that starts the client.",
   "hooks": {
     "PreToolUse": [
       {
