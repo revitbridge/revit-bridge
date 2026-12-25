@@ -6,6 +6,8 @@ All notable changes to `revit-bridge` are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.15.2] - 2026-12-25
+
 ### Changed
 
 - With `REVIT_BRIDGE_ALLOW_UNCONFIRMED` set when the stdio server starts, the server

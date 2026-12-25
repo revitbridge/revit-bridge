@@ -15,7 +15,7 @@ Build, change and query a running Autodesk Revit model from Claude: eight skills
 | `skills/revit-install` | Machine setup: installs Revit, Navisworks Manage, Civil 3D and AutoCAD on Windows from a queue, resumes an interrupted run, repairs the Revit Unit Schemas, and installs the Revit Chinese and US English content libraries year by year. Needs no bridge component. |
 | `skills/revit-core` | The `execute_code` snippet contract, internal units, ElementId and other version differences, the Revit 2024 to 2027 runtime matrix. |
 | `.mcp.json` | Starts the `revit-bridge` MCP server with `uvx` (the `revit-bridge` package from PyPI, pinned to one version). |
-| `hooks/hooks.json` | A `PreToolUse` hook that denies `execute_code` and `run_tool` unless the call carries a token from `confirm_spec`. It runs `hooks/spec_gate.py` with `uv`. |
+| `hooks/hooks.json` | A `PreToolUse` hook that denies `execute_code` and `run_tool` unless the call carries a token from `confirm_spec`. It runs `hooks/spec_gate.py` with `uv`. With `REVIT_BRIDGE_ALLOW_UNCONFIRMED=1` in the environment that starts the client, the hook lets calls without a token through. |
 | `guidance/` | Lessons the MCP server serves through `get_guidance` and `check_code`. |
 
 ## What it runs and where data goes
