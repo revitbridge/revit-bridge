@@ -758,19 +758,28 @@ def test_with_the_gate_lifted_the_texts_say_so_on_stdio_only():
 def test_the_unattended_rendering_waits_for_nobody_and_changes_nothing_else():
     text, default = server_instructions(unattended=True), server_instructions()
     flat = " ".join(text.split())
-    for absent in ("wait for an explicit yes", "without a token from confirm_spec", "token is one-time"):
+    for absent in ("wait for an explicit yes", "without a token from confirm_spec", "token is one-time",
+                   "Ask the designer", "get it confirmed", "run it with the token", "confirm again", "then ask",
+                   "it is a question", "pause only"):
         assert absent in " ".join(default.split()) and absent not in flat, absent
     for phrase in ("This host runs unattended and approved writes in advance. Nobody will answer: do not wait",
+                   "check it, run it, and report what the validator found.",
+                   "Decide each open point by the task's own rules and list every such decision in the final report.",
+                   "then check_code and run again.", "coordinate: query, decide by the task's rules, report it.",
+                   '"probably": decide by the task\'s rules and report it.',
                    "Put the spec card in the final report.", "6. Optional: confirm_spec(spec)",
                    "7. Without a token: run_tool(name, params) or execute_code(code, parameters)",
                    "- Stop to wait for a confirmation: nobody will give one. Go on and report at the end."):
         assert phrase in flat, phrase
     assert len(lines(text)) <= 60 and text.isascii()
     assert [int(m) for m in re.findall(r"^(\d)\. ", text, flags=re.M)] == [1, 2, 3, 4, 5, 6, 7, 8]
-    # outside steps 5 to 7 and the last never-item it is the default text
-    for start, end in ((None, "\n5. "), ("\n8. ", "- Claim success"), ("\n## Notes", None)):
+    # the other steps and sections are the default text
+    for start, end in (("## Flow", "   the real options"), ("   An answer is source", "\n5. "),
+                       ("\n8. ", "   If `hint` names"), ("   After execute_code: verify", "- Guess a level"),
+                       ("- Claim success", "- Stop to wait"), ("\n## Notes", None)):
         def cut(t):
-            return t[t.index(start) if start else 0:t.index(end) if end else len(t)]
+            stop = end if end is None or end in t else "- Call run_tool"      # the last never-item
+            return t[t.index(start):t.index(stop) if stop else len(t)]
         assert cut(text) == cut(default), (start, end)
 
 

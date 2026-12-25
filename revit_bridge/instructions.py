@@ -59,8 +59,9 @@ With no arguments it returns the 0.8.2 host text, only the version in its
 first line changed.
 
 ``server_instructions(unattended=True)`` is for a server whose host lifted the
-gate: steps 5 to 7 and the last never-item say that writes are approved in
-advance and nobody will answer. The rest is the server text.
+gate: writes are approved in advance and nobody will answer. The intro, steps 3
+and 5 to 8 and the never-list neither wait for a yes nor need a token; an open
+point is decided by the task's own rules and reported. The rest is the server text.
 """
 from __future__ import annotations
 
@@ -235,6 +236,20 @@ def _render(kind: str) -> str:
 
 # -- the unattended server: the host lifted the gate, so nobody confirms ---------------------
 
+_UNATTENDED_CLOSING = "check\nit, run it, and report what the validator found."
+# Old and new lines of step 3, step 8 and the never-list, each pair with the same number of lines.
+_UNATTENDED_LINES = (
+    ("""\
+   the real options (levels, types). Ask the designer all of them in one round.
+   Never re-ask what is known; `model_fact`: query first; pause only what `blocks` lists.
+""", """\
+   the real options (levels, types). Decide each open point by the task's own rules and
+   list every such decision in the final report. `model_fact`: query first.
+"""),
+    ("then check_code and confirm again.", "then check_code and run again."),
+    ("coordinate: query, then ask.", "coordinate: query, decide by the task's rules, report it."),
+    ('"probably": it is a question.', '"probably": decide by the task\'s rules and report it.'),
+)
 _UNATTENDED_CARD = """\
 5. This host runs unattended and approved writes in advance. Nobody will answer: do not wait
    for a confirmation. Put the spec card in the final report. Before execute_code: one line
@@ -260,7 +275,8 @@ def server_instructions(unattended: bool = False) -> str:
     if not unattended:
         return text
     steps = _steps(_FLOW_TAIL["server"])
-    for old, new in ((_FLOW_CARD["server"], _UNATTENDED_CARD), (steps["6"], _UNATTENDED_CONFIRM),
+    for old, new in ((_INTRO_CLOSING["server"], _UNATTENDED_CLOSING), *_UNATTENDED_LINES,
+                     (_FLOW_CARD["server"], _UNATTENDED_CARD), (steps["6"], _UNATTENDED_CONFIRM),
                      (steps["7"], _UNATTENDED_RUN), (_NEVER_TAIL["server"], _UNATTENDED_NEVER)):
         text = _swap(text, old, new)
     return text
