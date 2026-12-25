@@ -497,7 +497,7 @@ def test_the_question_tools_carry_kind_and_blocks(isolated_store, monkeypatch):
     assert out["questions"][0]["options"] == [{"label": "L1 (0.0mm)", "value": "L1", "source": "tool:levels"}]
 
 
-def test_hook_denies_calls_without_a_token():
+def _hook():
     import importlib.util
     import pathlib
 
@@ -505,7 +505,53 @@ def test_hook_denies_calls_without_a_token():
     module_spec = importlib.util.spec_from_file_location("spec_gate", path)
     hook = importlib.util.module_from_spec(module_spec)
     module_spec.loader.exec_module(hook)
+    return hook
 
+
+FLAG_VALUES = [None, "", " ", "0", "false", "no", "off", "2", "y", "enabled", "1", "true", "yes", "on",
+               "True", "TRUE", "Yes", "oN", " 1 ", "\ttrue\n", "1 1"]
+
+
+@pytest.mark.parametrize("value", FLAG_VALUES)
+def test_the_hook_reads_the_switch_by_the_servers_rule(value):
+    hook = _hook()
+    assert hook.ENV_ALLOW_UNCONFIRMED == execution.ENV_ALLOW_UNCONFIRMED
+    env = {} if value is None else {hook.ENV_ALLOW_UNCONFIRMED: value}
+    assert hook.unconfirmed_allowed(env) is execution.unconfirmed_allowed(env)
+
+
+def test_the_hook_accepts_exactly_the_servers_values():
+    from revit_bridge.revit import settings
+
+    assert set(_hook().TRUE_VALUES) == settings._TRUE_VALUES
+
+
+@pytest.mark.parametrize("value,denied", [(None, True), ("0", True), ("1", False), (" True ", False)])
+@pytest.mark.parametrize("tool", ["run_tool", "execute_code"])
+def test_the_hook_script_follows_the_switch_in_its_environment(tool, value, denied):
+    import os
+    import pathlib
+    import subprocess
+
+    path = pathlib.Path(__file__).resolve().parents[1] / "plugin" / "hooks" / "spec_gate.py"
+    env = {k: v for k, v in os.environ.items() if k != execution.ENV_ALLOW_UNCONFIRMED}
+    if value is not None:
+        env[execution.ENV_ALLOW_UNCONFIRMED] = value
+    event = {"tool_name": f"mcp__revit-bridge__{tool}", "tool_input": {}}
+    run = subprocess.run([sys.executable, "-I", str(path)], input=json.dumps(event).encode("utf-8"),
+                         env=env, capture_output=True, check=True)
+    assert run.stderr == b""
+    if denied:
+        decision = json.loads(run.stdout)["hookSpecificOutput"]
+        assert decision["permissionDecision"] == "deny"
+        assert decision["permissionDecisionReason"] == _hook().REASON
+    else:
+        assert run.stdout == b""
+
+
+def test_hook_denies_calls_without_a_token(monkeypatch):
+    monkeypatch.delenv(execution.ENV_ALLOW_UNCONFIRMED, raising=False)
+    hook = _hook()
     for tool in ("mcp__revit-bridge__run_tool", "mcp__plugin_revit-bridge_revit-bridge__execute_code"):
         assert hook.decide(tool, {}) == hook.REASON
         assert hook.decide(tool, {"token": ""}) == hook.REASON

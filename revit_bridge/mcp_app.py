@@ -20,8 +20,9 @@ from starlette.requests import Request
 from revit_bridge import __version__
 from revit_bridge.capabilities.store import ToolStore
 from revit_bridge.evidence.ledger import Ledger
+from revit_bridge.instructions import server_instructions
 from revit_bridge.jsonfile import LockedJsonFile
-from revit_bridge.mcp_server import SERVER_INSTRUCTIONS, _http_request, _register_handlers, _request_runtime, _Runtime
+from revit_bridge.mcp_server import _http_request, _register_handlers, _request_runtime, _Runtime
 from revit_bridge.paths import data_root
 from revit_bridge.revit.client import RevitClient
 from revit_bridge.spec.gate import Confirmation, Gate, GateError
@@ -200,7 +201,8 @@ def build_asgi_app(
             _request_runtime.reset(token)
             _http_request.reset(http_token)
 
-    server = MCPServer("revit-bridge", version=__version__, instructions=SERVER_INSTRUCTIONS,
+    # Never the unattended text: a device's runtime has an empty env, so its gate is never lifted.
+    server = MCPServer("revit-bridge", version=__version__, instructions=server_instructions(),
                        middleware=[bind_request])
     _register_handlers(server, adapt=_device_handler)
     return server.streamable_http_app(streamable_http_path=streamable_http_path, json_response=True,

@@ -57,6 +57,12 @@ role: ``analyst`` routes a message, ``planner`` fills and proposes the spec,
 ``reviewer`` checks a proposed spec and ``looker`` describes a pictured view.
 With no arguments it returns the 0.8.2 host text, only the version in its
 first line changed.
+
+``server_instructions(unattended=True)`` is for a server whose host lifted the
+gate: writes are approved in advance and nobody will answer. The intro, steps 3
+to 8, the TaskSpec section and the never-list neither wait for a yes nor need a
+token; an open point is decided by the task's own rules and reported. The rest is
+the server text.
 """
 from __future__ import annotations
 
@@ -229,9 +235,66 @@ def _render(kind: str) -> str:
     ])
 
 
-def server_instructions() -> str:
-    """The MCP server's instructions: confirmation and execution through the tools."""
-    return _render("server")
+# -- the unattended server: the host lifted the gate, so nobody confirms ---------------------
+
+_UNATTENDED_CLOSING = "check\nit, run it, and report what the validator found."
+# Old and new lines of steps 3, 4 and 8, the TaskSpec section and the never-list, each pair with the same number of lines.
+_UNATTENDED_LINES = (
+    ("""\
+   the real options (levels, types). Ask the designer all of them in one round.
+   Never re-ask what is known; `model_fact`: query first; pause only what `blocks` lists.
+""", """\
+   the real options (levels, types). Decide each open point by the task's own rules and
+   list every such decision in the final report. `model_fact`: query first.
+"""),
+    ("""\
+values that do
+   not exist, ambiguous names, units and range words to confirm, stale snapshot.
+""", """\
+values that do not exist,
+   ambiguous names, stale snapshot, units and range words (decide by the task's rules, report).
+"""),
+    ("""\
+or a range
+word such as "on F2", is an interpretation the designer must confirm.
+""", """\
+or a range word such as
+"on F2", is an interpretation: decide it by the task's rules, list it in the final report.
+"""),
+    ("then check_code and confirm again.", "then check_code and run again."),
+    ("coordinate: query, then ask.", "coordinate: query, decide by the task's rules, report it."),
+    ('"probably": it is a question.', '"probably": decide by the task\'s rules and report it.'),
+)
+_UNATTENDED_CARD = """\
+5. This host runs unattended and approved writes in advance. Nobody will answer: do not wait
+   for a confirmation. Put the spec card in the final report. Before execute_code: one line
+   for the card from plan_verification(template, params), or "will not be verified".
+"""
+_UNATTENDED_CONFIRM = """\
+6. Optional: confirm_spec(spec) validates the spec -> {token, expires_at, card} or {errors}.
+"""
+_UNATTENDED_RUN = """\
+7. Without a token: run_tool(name, params) or execute_code(code, parameters), as in the spec.
+"""
+_UNATTENDED_NEVER = """\
+- Stop to wait for a confirmation: nobody will give one. Go on and report at the end.
+"""
+
+
+def server_instructions(unattended: bool = False) -> str:
+    """The MCP server's instructions: confirmation and execution through the tools.
+
+    ``unattended=True`` is the text for a server whose gate the host lifted: it
+    says that nobody will confirm and that no token is needed."""
+    text = _render("server")
+    if not unattended:
+        return text
+    steps = _steps(_FLOW_TAIL["server"])
+    for old, new in ((_INTRO_CLOSING["server"], _UNATTENDED_CLOSING), *_UNATTENDED_LINES,
+                     (_FLOW_CARD["server"], _UNATTENDED_CARD), (steps["6"], _UNATTENDED_CONFIRM),
+                     (steps["7"], _UNATTENDED_RUN), (_NEVER_TAIL["server"], _UNATTENDED_NEVER)):
+        text = _swap(text, old, new)
+    return text
 
 
 # -- the host variants: no code, the designer's selections, one text per role ----------------

@@ -263,8 +263,11 @@ exactly that tool and those parameters (or that code). Running anything else
 with it, reusing it, or using it after 10 minutes fails with
 `confirmation_invalid`. `missing_params` and `reconcile` help build the spec.
 `dry_run_code` needs no token: the add-in rolls every dry run back.
-Hosts that run their own confirmation flow can set
-`REVIT_BRIDGE_ALLOW_UNCONFIRMED=1`.
+Hosts that run their own confirmation flow, or run unattended, can set
+`REVIT_BRIDGE_ALLOW_UNCONFIRMED=1`. The stdio server then tells the model that
+writes are approved in advance and that nobody will answer. With the Claude Code
+plugin, set the variable in the environment that starts the client, so that the
+plugin's gate hook sees it as well as the server.
 
 Resources: `revit://stats`, `revit://tools/{name}`, `revit://evidence/recent`,
 `revit://connection-status`, `revit://guidance/index`.
@@ -314,7 +317,7 @@ Each query makes one more embedding call (about 0.9 s, negligible cost); every s
 | `REVIT_BRIDGE_PORT` | `18080` | TCP port of the add-in |
 | `REVIT_BRIDGE_TOKEN` | *(unset)* | Pre-shared token, sent with every request when the add-in has one configured |
 | `REVIT_BRIDGE_TIMEOUT` | `60` | Seconds to wait for a command to finish |
-| `REVIT_BRIDGE_ALLOW_UNCONFIRMED` | *(unset)* | `1` lifts the confirmation-token gate (host-internal flows only) |
+| `REVIT_BRIDGE_ALLOW_UNCONFIRMED` | *(unset)* | `1` lifts the confirmation-token gate and tells the model the host is unattended (host-internal and unattended flows only) |
 | `REVIT_BRIDGE_CONFIRM_TTL` | `600` | Seconds a confirmation token stays valid |
 | `REVIT_BRIDGE_DATA_DIR` | `%LOCALAPPDATA%\revit-bridge` (Windows), `~/.local/share/revit-bridge` (else) | Per-user data: solidified packs, `usage.json`, the evidence ledger, `auth/devices.json`, `verifications/` (read-back plans) |
 | `REVIT_BRIDGE_CAPABILITIES_DIR` | `<data dir>/capabilities` | User pack directory; the packs shipped in the wheel stay visible, a user pack of the same name replaces one |

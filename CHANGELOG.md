@@ -6,6 +6,21 @@ All notable changes to `revit-bridge` are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.15.2] - 2026-12-25
+
+### Changed
+
+- With `REVIT_BRIDGE_ALLOW_UNCONFIRMED` set when the stdio server starts, the server
+  instructions and the descriptions of `confirm_spec`, `run_tool` and `execute_code` say so:
+  the host approved writes in advance, nobody will answer, no token is needed, and the spec
+  card goes in the final report. Units, range words and other open readings are decided by the
+  task's own rules and listed in that report, also in `reconcile` and `dry_run_code`. Without
+  it every text is unchanged. The HTTP app always requires a token and keeps the default text.
+- The Claude Code plugin's gate hook honours the same variable: when it is set in the environment
+  that starts the client, `execute_code` and `run_tool` calls without a token are no longer
+  denied. Both the server process and the client process must see the variable; setting it only
+  in the server's MCP configuration does not reach the hook.
+
 ## [0.15.1] - 2026-12-16
 
 ### Changed
